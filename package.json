@@ -1,0 +1,36 @@
+{
+  "name": "evalkit",
+  "version": "0.7.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1",
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "storage:up": "node scripts/local.mjs && tsx scripts/storage.ts start",
+    "storage:down": "node scripts/local.mjs down",
+    "storage:migrate": "tsx scripts/storage.ts migrate",
+    "storage:verify": "tsx scripts/storage.ts verify",
+    "test:browser": "tsx tests/browser-runner.ts"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "lucide-react": "^0.577.0",
+    "minio": "^8.0.7",
+    "next": "^16.0.0",
+    "pg": "^8.23.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "recharts": "^3.0.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tsx": "^4.0.0",
+    "typescript": "^5.9.3"
+  }
+}
