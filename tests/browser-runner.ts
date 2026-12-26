@@ -37,16 +37,21 @@ async function testBrowser() {
             ? ["schedules"]
             : process.argv.includes("--history")
               ? ["history"]
-              : [
-                  "browser",
-                  "online",
-                  "datasets",
-                  "experiments",
-                  "background",
-                  "schedules",
-                  "history",
-                ]) {
-      execFileSync("python3", ["tests/" + suite + ".py", url], { stdio: "inherit" });
+              : process.argv.includes("--calibration")
+                ? ["calibration"]
+                : [
+                    "browser",
+                    "online",
+                    "datasets",
+                    "experiments",
+                    "background",
+                    "schedules",
+                    "history",
+                    "calibration",
+                  ]) {
+      execFileSync(process.env.EVAL_PYTHON || "python3", ["tests/" + suite + ".py", url], {
+        stdio: "inherit",
+      });
     }
   } finally {
     if (server.exitCode === null) {

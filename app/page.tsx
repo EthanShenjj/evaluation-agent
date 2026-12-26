@@ -25,6 +25,7 @@ import { useSchedules, PlanList, Inbox, ExperimentTabs, type ExperimentTab } fro
 import type { Plan, Policy } from "../lib/planning";
 import type { Agent, Dataset, ReportIndex, Workspace } from "../lib/engine";
 import { Connections, Rubrics } from "./settings";
+import { Calibrations, calibrationHash } from "./calibrations";
 import { Datasets } from "./datasets";
 import { Dashboard } from "./dashboard";
 import { NewForm, type FormKind } from "./forms";
@@ -134,8 +135,11 @@ export default function Page() {
   ) : null;
 }
 function App({ space, change }: { space: string; change: (s: string) => void }) {
+  const [calibration, setCalibration] = useState<string | undefined>(() =>
+    calibrationHash(space) ? "" : undefined,
+  );
   const [work, setWork] = useState<Workspace>(),
-    [page, setPage] = useState(0),
+    [page, setPage] = useState(calibration !== undefined ? 5 : 0),
     [days, setDays] = useState(7);
   const [comparison, setComparison] = useState<ReportIndex[]>([]);
   const [retry, setRetry] = useState<ReportIndex>();
@@ -203,6 +207,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
     }
   }
   function go(p: number) {
+    setCalibration(undefined);
     setHistoryId(undefined);
     setTab("runs");
     watch(undefined);
@@ -482,6 +487,10 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
               <Report
                 key={run.id}
                 run={run}
+                calibrate={() => {
+                  go(5);
+                  setCalibration(run.id);
+                }}
                 traces={page === 2}
                 list={work.runs}
                 read={read}
@@ -600,20 +609,42 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
               />
             ) : page === 5 ? (
               <>
-                <Rubrics work={work} {...settings} />
-                <section className="panel padded stack">
-                  <h2>内置评分规则</h2>
-                  <p>每条检查权重相同，所有检查通过才计为任务成功。失败原因按以下顺序取首项。</p>
-                  {graders.map(([name, desc]) => (
-                    <div className="rule" key={name}>
-                      <ListChecks size={20} />
-                      <div>
-                        <h3>{name}</h3>
-                        <p>{desc}</p>
-                      </div>
-                    </div>
-                  ))}
-                </section>
+                <div className="experiment-tabs">
+                  <button
+                    aria-pressed={calibration === undefined}
+                    onClick={() => setCalibration(undefined)}
+                  >
+                    评分标准
+                  </button>
+                  <button
+                    aria-pressed={calibration !== undefined}
+                    onClick={() => setCalibration("")}
+                  >
+                    标注校准
+                  </button>
+                </div>
+                {calibration !== undefined ? (
+                  <Calibrations space={space} runs={work.runs} source={calibration} />
+                ) : (
+                  <>
+                    <Rubrics work={work} {...settings} />
+                    <section className="panel padded stack">
+                      <h2>内置评分规则</h2>
+                      <p>
+                        每条检查权重相同，所有检查通过才计为任务成功。失败原因按以下顺序取首项。
+                      </p>
+                      {graders.map(([name, desc]) => (
+                        <div className="rule" key={name}>
+                          <ListChecks size={20} />
+                          <div>
+                            <h3>{name}</h3>
+                            <p>{desc}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </section>
+                  </>
+                )}
               </>
             ) : page === 4 ? (
               <Datasets key={work.datasets[0]?.id} datasets={work.datasets} submit={submit} />

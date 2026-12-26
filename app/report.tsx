@@ -14,6 +14,7 @@ type Props = {
   fetchTrial: (index: number) => Promise<Trial>;
   back: () => void;
   copy: () => void;
+  calibrate: () => void;
   retry: (r: ReportIndex) => void;
   batch?: () => void;
   pin: (index: number, pinned: boolean) => Promise<void>;
@@ -299,6 +300,7 @@ export function Report({
   list,
   back,
   copy,
+  calibrate,
   retry,
   batch,
   pin,
@@ -458,6 +460,7 @@ export function Report({
                     {run.stats.judge?.errors ?? 0} · {num(run.stats.judge?.tokens ?? 0)} Tokens
                   </p>
                 </div>
+                <button onClick={calibrate}>发起校准</button>
               </div>
               <details>
                 <summary>查看实验评分标准</summary>
