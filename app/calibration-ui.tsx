@@ -13,7 +13,9 @@ export async function request<T>(space: string, query: string, body?: unknown): 
           body: JSON.stringify(body),
         }
       : { cache: "no-store" },
-  );
+  ).catch(() => {
+    throw Error("无法连接本机服务，请检查服务状态后重试。");
+  });
   const data = await res.json();
   if (res.status === 409) throw new Conflict(data.error);
   if (!res.ok) throw Error(data.error || "加载失败");

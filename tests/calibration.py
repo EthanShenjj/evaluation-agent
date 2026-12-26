@@ -71,6 +71,13 @@ with sync_playwright() as pw:
         data = page.request.get(api+"&view=calibration&id="+task).json()
         assert data["state"]=="labeling"
         assert not any(k in json.dumps(data) for k in ['"held"', '"score"', '"passed"', '"review"', '"threshold"'])
+        stale = dict(type="labelCalibration", id=task, index=data["items"][0]["index"],
+                     label="pass", revision=1, taskRevision=data["revision"])
+        first = page.get_by_label("选择标注样本").input_value()
+        button("稍后处理").click()
+        assert page.get_by_label("选择标注样本").input_value()!=first
+        page.get_by_label("选择标注样本").select_option(first)
+        button("只看待标注").click()
         widths("label")
         for i in range(6):
             output=page.locator(".ca-answer")
@@ -91,6 +98,7 @@ with sync_playwright() as pw:
             save.click()
             expect(page.locator(".ca-bar")).to_contain_text(f"已标注 {i+1}/6")
             if i==0:
+                assert page.request.post(api,data=stale).status==409
                 page.reload()
                 expect(page.locator(".ca-bar")).to_contain_text("已标注 1/6")
         button("提交标注并查看分析").click()
@@ -132,6 +140,19 @@ with sync_playwright() as pw:
         expect(page.locator(".ca-threshold")).to_contain_text("已锁定候选")
         button("返回校准任务").click()
         expect(page.locator(".ca-line").first).to_contain_text("欢迎邮件初评")
+        button("新建校准任务").click()
+        page.get_by_label("来源实验").select_option(run)
+        page.get_by_label("抽取用例数").fill("1")
+        expect(page.locator("dialog")).to_contain_text("需标注 1 次尝试")
+        button("创建并开始标注").click()
+        expect(page.locator(".ca-answer")).to_be_visible()
+        button("无法判断").click()
+        expect(button("保存标注")).to_be_disabled()
+        page.get_by_label("判断依据").fill("缺少活动规则")
+        button("保存标注").click()
+        button("提交标注并查看分析").click()
+        expect(page.locator(".ca")).to_contain_text("数据不足")
+        expect(line).to_have_count(0)
         page.get_by_label("切换项目").select_option("local")
         button("评分器").click()
         button("标注校准").click()

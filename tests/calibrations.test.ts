@@ -77,6 +77,7 @@ test("校准任务隔离、无提示标注、归档、验证组和原始报告�
     protocol: "http",
   });
   const agentId = await save("agent", { name: "A", version: "1", connectionId: agent, model: "a" });
+  const agentV2 = await save("agent", { name: "A", version: "2", connectionId: agent, model: "a" });
   const cases = ["A", "B", "C", "D"].map((id) => ({
     id,
     input: id,
@@ -114,7 +115,18 @@ test("校准任务隔离、无提示标注、归档、验证组和原始报告�
   });
   await scheduleCommand(p, {
     type: "schedule",
-    data: { type: "run", data },
+    data: {
+      type: "batch",
+      data: {
+        name: data.name,
+        datasetId,
+        rubricId,
+        k: 1,
+        mode: "live",
+        agentIds: [agentId, agentV2],
+      },
+    },
+    baseline: { kind: "version", agentId, limits: { pass: 10 } },
     timing: { start: Date.now() + 3600000, frequency: "once", minutes: 5, days: [], offset: 480 },
     policy: { mode: "off" },
     webhook: "",
@@ -253,6 +265,26 @@ test("校准任务隔离、无提示标注、归档、验证组和原始报告�
   assert.equal(kept.result?.reason, "original");
   assert.equal(kept.result?.validation, undefined);
   await assert.rejects(post({ ...copy, id: unchanged, revision: 4 }), /尚未确定/);
+
+  // Even a labeled holdout must stay hidden when no tuning decision was possible.
+  const sparse = randomUUID();
+  await post({ ...cmd, id: sparse });
+  for (const index of [0, 1, 2, 3])
+    await post({ ...label, id: sparse, index, label: index === hidden ? "pass" : "unsure" });
+  await post({ ...submit, id: sparse, revision: 5, finishInsufficient: true });
+  const incomplete = await calibrationDetail(p, sparse);
+  assert.equal(incomplete.state, "finalized");
+  assert.equal(incomplete.items.length, 3);
+  await assert.rejects(calibrationItem(p, sparse, hidden), /可见/);
+
+  for (let i = 0; i < 27; i++) await post({ ...cmd, id: randomUUID(), count: 1, reserve: 0 });
+  const page = await calibrationList(p);
+  assert.equal(page.rows.length, 30);
+  assert(page.before);
+  const older = await calibrationList(p, page.before);
+  assert.equal(older.rows.length, 1);
+  assert.equal(new Set([...page.rows, ...older.rows].map((t) => t.id)).size, 31);
+  assert.equal(older.before, undefined);
   assert.deepEqual(await scheduleFeed(p), plans);
   assert.deepEqual(await readRun(p.id, runId, false), original);
   assert.equal(calls, before);

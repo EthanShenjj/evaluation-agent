@@ -1,4 +1,4 @@
-import type { ReportIndex } from "./engine";
+import type { ReportIndex, Trial, Case } from "./engine";
 
 export const labels = { pass: "通过", fail: "不通过", unsure: "无法判断" } as const;
 export const tags = ["事实错误", "遗漏要求", "表达问题", "证据不足", "标准有歧义", "其他"] as const;
@@ -59,7 +59,7 @@ export function sample(run: ReportIndex, seed: number, count?: number, reserve?:
       !c ||
       c.id !== t.caseId ||
       t.attempt !== (index % run.k) + 1 ||
-      t.passed !== score >= (c.judgeThreshold ?? rubric.threshold) ||
+      t.passed !== (score >= (c.judgeThreshold ?? rubric.threshold)) ||
       t.reason !== (t.passed ? undefined : "Judge 未通过")
     ) {
       excluded.invalid++;
@@ -190,8 +190,8 @@ export type Calibration = {
     }
 );
 export type Evidence = {
-  task: ReportIndex["dataset"]["cases"][number];
-  outcome: import("./engine").Trial["outcome"];
-  trace: import("./engine").Trial["trace"];
-  details?: NonNullable<import("./engine").Trial["judge"]>["details"];
+  task: Omit<Case,"judgeThreshold">;
+  outcome: Trial["outcome"];
+  trace: Trial["trace"];
+  details?: NonNullable<Trial["judge"]>["details"];
 };

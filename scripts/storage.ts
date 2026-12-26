@@ -28,7 +28,8 @@ function legacy(p: Project) {
   const read = (id: string): Run => JSON.parse(bytes(id).toString());
   const ids = new Set<string>();
   for (const { id } of state.runs) {
-    if (!/^[\w-]+$/.test(id) || ids.has(id) || id === "workspace") throw Error("实验 ID 无效或重复");
+    if (!/^[\w-]+$/.test(id) || ids.has(id) || id === "workspace")
+      throw Error("实验 ID 无效或重复");
     ids.add(id);
     hash.update(bytes(id));
   }
@@ -58,7 +59,9 @@ async function verify(p: Project, original: ReturnType<typeof legacy>) {
       if (
         !active ||
         !isDeepStrictEqual(
-          kind === "connections" ? { ...active, hasKey: (item as { hasKey: boolean }).hasKey } : active,
+          kind === "connections"
+            ? { ...active, hasKey: (item as { hasKey: boolean }).hasKey }
+            : active,
           item,
         )
       )
@@ -87,12 +90,30 @@ async function verify(p: Project, original: ReturnType<typeof legacy>) {
     }
   }
   if (old.size) throw Error("缺失旧实验");
+  const { rows: calibrations } = await storage().db.query(
+    `SELECT c.id, c.state, c.saved_id, c.result, c.preview, count(i.idx)::int AS total,
+      count(i.label)::int AS done, count(i.idx) FILTER (WHERE i.held)::int AS reserved
+      FROM ek_calibrations c LEFT JOIN ek_calibration_items i
+      ON i.space=c.space AND i.calibration_id=c.id WHERE c.space=$1 GROUP BY c.space,c.id`,
+    [p.id],
+  );
+  for (const task of calibrations) {
+    if (
+      task.total !== task.preview.selected ||
+      task.reserved !== task.preview.reservedTrials ||
+      (task.state !== "labeling" && task.done !== task.total) ||
+      (task.state === "finalized") !== !!task.result ||
+      (task.saved_id && !state.rubrics.some((r) => r.id === task.saved_id))
+    )
+      throw Error("校准任务或关联标准不完整 " + task.id);
+  }
   console.log(p.space, {
     agents: state.agents.length,
     datasets: state.datasets.length,
     runs: state.runs.length,
     trials: count,
     reviews,
+    calibrations: calibrations.length,
     legacy: original?.state.runs.length ?? 0,
   });
 }

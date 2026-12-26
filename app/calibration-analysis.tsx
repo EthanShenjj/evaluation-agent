@@ -148,11 +148,13 @@ export function CalibrationAnalysis(props: AnalysisProps) {
           误放率按人工不通过样本计算，误拒率按人工通过样本计算。无法判断的记录不参与比较。
           {task.reviewed > 0 && "入选样本中有 " + task.reviewed + " 条已有历史复核。"}
           {task.reused && "这份报告已用于其他校准任务。"}
-          {task.state === "finalized" && task.reserve
-            ? "两组独立统计，结果仅代表本次样本。"
-            : task.reserve
-              ? "已预留 " + task.reserve + " 个用例，确认及格线后可查看验证结果。"
-              : "未预留验证样本，仅在调参样本上试算。"}
+          {task.result?.reason === "insufficient"
+            ? "未使用预留数据。"
+            : task.state === "finalized" && task.reserve
+              ? "两组独立统计，结果仅代表本次样本。"
+              : task.reserve
+                ? "已预留 " + task.reserve + " 个用例，确认及格线后可查看验证结果。"
+                : "未预留验证样本，仅在调参样本上试算。"}
         </p>
       </section>
       {task.result?.reason === "insufficient" ? (
@@ -192,7 +194,7 @@ export function CalibrationAnalysis(props: AnalysisProps) {
           </div>
         </div>
         <div className="scroll">
-          <table>
+          <table className="ca-table">
             <thead>
               <tr>
                 {[
@@ -220,19 +222,22 @@ export function CalibrationAnalysis(props: AnalysisProps) {
                         {r.caseId} · {r.attempt}
                       </button>
                     </td>
-                    <td>{labels[r.label]}</td>
-                    <td>{r.score}</td>
-                    <td>
+                    <td data-label="人工结论">{labels[r.label]}</td>
+                    <td data-label="Judge 分数">{r.score}</td>
+                    <td data-label="生效及格线">
                       {r.override ?? task.threshold}
                       {r.override !== undefined ? "（用例）" : ""}
                     </td>
-                    <td className={kind === "FP" || kind === "FN" ? "bad" : ""}>
+                    <td
+                      data-label="原始判定"
+                      className={kind === "FP" || kind === "FN" ? "bad" : ""}
+                    >
                       {kind ? cells[kind] : "不计入"}
                     </td>
-                    <td className={changes.has(r.index) ? "violet" : ""}>
+                    <td data-label="候选判定" className={changes.has(r.index) ? "violet" : ""}>
                       {next ? cells[next] : "—"}
                     </td>
-                    <td className="ca-note">
+                    <td data-label="人工依据" className="ca-note">
                       {r.tag && r.tag + " · "}
                       {r.note || "—"}
                     </td>

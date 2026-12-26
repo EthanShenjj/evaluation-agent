@@ -2619,3 +2619,51 @@ form.ca-confirm {
     clear: both;
   }
 }
+
+@media (max-width: 780px) {
+  .ca-table,
+  .ca-table tbody {
+    display: block;
+  }
+  .ca-table thead {
+    position: absolute;
+    clip-path: inset(100%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .ca-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 14px 16px;
+    border-top: 1px solid var(--line);
+  }
+  .ca-table td {
+    height: auto;
+    padding: 0;
+    border: 0;
+    white-space: normal;
+    min-width: 0;
+    max-width: none;
+  }
+  .ca-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .ca-table td:first-child {
+    grid-column: 1;
+  }
+  .ca-table td:last-child {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .ca-table button {
+    white-space: normal;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+}

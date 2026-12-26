@@ -1,4 +1,4 @@
-# EvalKit 技术说明 · v0.7
+# EvalKit 技术说明 · v0.8
 
 ## 运行
 
@@ -14,7 +14,7 @@ npm run dev
 
 本地部署使用 PostgreSQL 17 和兼容 S3 的 RustFS 1.1.0。Apple Silicon Mac 上脚本优先使用 Homebrew 的 postgresql@17。可用 `EVAL_PG_BIN` 指定数据库 bin 目录。首次启动自动下载并校验对应架构的 RustFS，其他平台请通过 `EVAL_RUSTFS_BIN` 指向已安装的可执行文件绝对路径。无需 Docker。
 
-首次启动或从旧版升级先执行 `npm run storage:up` 安装队列、计划与通知表。后台评测依赖常驻的 Next.js Node 进程、PostgreSQL 和 RustFS，不适用于请求结束即冻结的无服务器运行环境。
+首次启动或从旧版升级先执行 `npm run storage:up` 安装队列、计划、通知与校准表。后台评测依赖常驻的 Next.js Node 进程、PostgreSQL 和 RustFS，不适用于请求结束即冻结的无服务器运行环境。
 
 生产模式先运行 `npm run build`，再运行 `npm start`。端口冲突时追加 `-- --port 3176`。默认监听回环地址。存储依赖可写本地磁盘，请保留足够空间。
 
@@ -28,6 +28,8 @@ flowchart LR
   Store --> S3[(RustFS)]
   API --> Queue[PostgreSQL 任务队列]
   API --> Plans[执行计划]
+  API --> Calibration[标注校准]
+  Calibration --> Store
   Plans --> Queue
   Queue --> Worker[队列消费者]
   Worker --> Notices[结果通知]
@@ -69,6 +71,9 @@ flowchart LR
 | lib/engine.ts | 领域类型、输入校验、检查项、重复试验指标 |
 | lib/examples.ts | 三套各十条样例、可重复的历史模拟数据 |
 | lib/store.ts | 项目隔离、执行评分、人工复核 |
+| lib/calibration.ts | 准入、按用例抽样、分组、原始矩阵和候选阈值试算 |
+| lib/calibrations.ts、lib/calibration-schema.ts | 校准接口、分阶段字段裁剪、事务与增量表结构 |
+| app/calibrations.tsx、app/calibration-*.tsx | 创建、独立标注、证据、分歧分析、预留验证及另存标准 |
 | lib/storage.ts | PostgreSQL 事务、对象分段读写、完整性检查 |
 | scripts/local.mjs、scripts/storage.ts | 本地服务启停、迁移和校验 |
 
@@ -104,6 +109,26 @@ flowchart LR
 | live | Agent 版本绑定的连接和系统提示词 | 规则，可加 Judge |
 
 每次 Agent 或 Judge 请求超时 60 秒，响应上限 512 KiB，要求 HTTP 200 JSON，不自动重试或跟随重定向。接口错误保存在对应尝试，其他用例继续。
+
+## 标注校准接口
+
+沿用 `/api/evals?space=local`。响应只包含当前项目数据。写操作传 JSON，未知字段拒绝。任务 ID 为 UUID，index 为报告内从 0 开始的尝试索引，revision 从 1 递增。新增接口的过期写入返回 409。输入错误返回 400，原有接口与同源检查不变。
+
+| 方法与查询或 type | 参数与行为 |
+| --- | --- |
+| GET `view=calibrations` | 按最近写入倒序返回 rows 和可选 before 游标，每页 30 条。下一页传 before |
+| GET `view=calibrationPreview` | id 为报告 ID。可选 count、reserve 和 seed，返回排除数、可标注数、实际入选和预留数、独立线数量、抽样参数以及同报告最近的未完成任务 ID（active） |
+| POST `createCalibration` | id 为客户端生成的请求 UUID，另传 name、runId、预览中的 seed、count、reserve。服务端重建名单，相同参数重试返回同一 ID |
+| GET `view=calibration` | id 为任务 ID。标注期返回人工答案与顺序，分析期只返回调参组判定，锁定后返回分组结果。若以数据不足结束则不开放预留数据 |
+| GET `view=calibrationItem` | 传任务 id、index。返回用例、实际输出与轨迹，已提交且可见时附 Judge 分项。标注期不返回原复核、判定、分数、独立线、媒体及日志 |
+| POST `labelCalibration` | 传 id、index、条目 revision、可选 taskRevision、label（pass、fail、unsure）、可选 tag 和 note。后两种结论要求非空 note。返回 item、任务 revision 和 done |
+| POST `submitCalibration` | 传 id、任务 revision。所有样本必须已处理。无有效调参标签时先返回 needsConfirmation，再次提交可传 finishInsufficient 为 true 结束 |
+| POST `finalizeCalibration` | 传 id、任务 revision 和 candidate（1–100 整数），保留原值时传原默认线。仅允许在 analyzing 状态设置一次 |
+| POST `saveCalibratedRubric` | 传 id、任务 revision、name。只复制原连接、维度和锁定的新及格线。返回 savedId，同任务重复另存返回已有 ID |
+
+创建时用 `readRun(..., true)` 读取含归档评分的报告索引，按历史用例顺序和 k 校验尝试。Fisher–Yates 洗牌由 32 位种子驱动，先按用例划分，再打乱全部入选尝试。名单、分组、原分和独立线落库。按需读取证据时使用 `readTrial`，校验关联的用例和尝试序号。接口不依赖新模型连接或异步队列。
+
+界面只使用调参组的分数试算，确认候选时服务端锁任务并用同一纯函数从持久化数据重算。两组单独保存统计及翻转索引。另存与任务关联在同一事务内完成。该设计避免标注页面提前展示答案，原实验报告仍可访问，单用户环境不提供权限隔离。
 
 ## 后台队列接口
 
@@ -447,6 +472,8 @@ npm run build
 ```sh
 npm run test:browser
 ```
+
+校准单测和集成测试见 `tests/calibration.test.ts`、`tests/calibrations.test.ts`。使用本机假服务核对校准过程没有新的模型请求。单独运行校准浏览器流程用 `npm run test:browser -- --calibration`。若默认 python3 不可用，用 `EVAL_PYTHON` 指定已安装 Playwright 的解释器绝对路径。
 
 重点验证模拟实验、导入评分、复核持久化、导出报告、同条件复测与四种屏幕宽度。单元测试覆盖 72 小时误配、越权优先级、尝试完整性和稳定性指标。
 

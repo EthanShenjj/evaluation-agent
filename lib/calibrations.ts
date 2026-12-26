@@ -175,7 +175,7 @@ export async function calibrationDetail(p: Project, taskId: string): Promise<Cal
     return {
       ...base,
       state: t.state,
-      items: rows.filter((r) => !r.held || t.state === "finalized").map(assessment),
+      items: rows.filter((r) => !r.held || !!t.result?.validation).map(assessment),
       threshold: t.threshold,
       candidate: t.candidate,
       savedId: t.saved_id,
@@ -197,15 +197,17 @@ export async function calibrationItem(p: Project, taskId: string, idx: number): 
       "SELECT * FROM ek_calibration_items WHERE space=$1 AND calibration_id=$2 AND idx=$3",
       [p.id, t.id, index.parse(idx)],
     );
-    if (!row || (t.state === "analyzing" && row.held)) throw Error("未找到可见的样本");
+    if (!row || (row.held && t.state !== "labeling" && !t.result?.validation))
+      throw Error("未找到可见的样本");
     const dataset = await datasetById(p.id, t.summary.dataset.id, db);
     const task = dataset?.cases.find((c) => c.id === row.case_id);
     const trial = await readTrial(p.id, t.run_id, idx, db);
     if (!task || trial.caseId !== task.id || trial.attempt !== row.attempt)
       throw Error("原始证据与标注样本不符");
     // Never return the full Trial: reviews, verdicts, media and debug logs are out of scope.
+    const { id: caseId, input, expected, operators, reference, required, forbidden } = task;
     return {
-      task,
+      task: { id: caseId, input, expected, operators, reference, required, forbidden },
       outcome: trial.outcome,
       trace: trial.trace,
       ...(t.state === "labeling" ? {} : { details: trial.judge?.details }),
@@ -245,7 +247,7 @@ export async function calibrationQuery(p: Project, params: URLSearchParams) {
 
 type Create = Extract<z.infer<typeof action>, { type: "createCalibration" }>;
 async function create(db: PoolClient, p: Project, a: Create) {
-  await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [p.id + "-calibration-" + a.runId]);
+  await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [p.id + "-calibration"]);
   const {
     rows: [existing],
   } = await db.query<Head>("SELECT * FROM ek_calibrations WHERE space=$1 AND id=$2", [p.id, a.id]);
