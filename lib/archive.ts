@@ -74,6 +74,8 @@ export async function usage(space: string, now = Date.now()): Promise<Usage> {
  (coalesce(sum(pg_column_size(t)),0)
  + (SELECT coalesce(sum(pg_column_size(r)),0) FROM ek_runs r WHERE space=$1)
  + (SELECT coalesce(sum(pg_column_size(j)),0) FROM ek_jobs j WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(c)),0) FROM ek_calibrations c WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(i)),0) FROM ek_calibration_items i WHERE space=$1)
  + (SELECT coalesce(sum(pg_column_size(p)),0) FROM ek_schedules p WHERE space=$1)
  + (SELECT coalesce(sum(pg_column_size(n)),0) FROM ek_notices n WHERE space=$1)
  + (SELECT coalesce(sum(pg_column_size(s)),0) FROM ek_job_steps s WHERE space=$1)

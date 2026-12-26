@@ -139,3 +139,59 @@ export function analyze(rows: Scored[], original: number, candidate: number) {
 }
 export type Analysis = ReturnType<typeof analyze>;
 export type Preview = ReturnType<typeof sample>["preview"];
+
+export type CalibrationState = "labeling" | "analyzing" | "finalized";
+export type Annotation = Pick<Sample, "index" | "caseId" | "attempt"> & {
+  revision: number;
+  label: Label | null;
+  tag: string | null;
+  note: string;
+};
+export type Assessment = Annotation & Scored & { held: boolean };
+export type CalibrationSummary = {
+  id: string;
+  runId: string;
+  name: string;
+  state: CalibrationState;
+  updated: number;
+  report: string;
+  rubric: string;
+  done: number;
+  total: number;
+};
+export type CalibrationPage = { rows: CalibrationSummary[]; before?: string };
+export type CalibrationResult = {
+  reason: "insufficient" | "original" | "candidate";
+  tuning: Analysis;
+  validation?: Analysis;
+};
+export type Calibration = {
+  id: string;
+  runId: string;
+  name: string;
+  report: string;
+  revision: number;
+  dimensions: NonNullable<ReportIndex["rubric"]>["dimensions"];
+  rubric: string;
+  total: number;
+} & (
+  | { state: "labeling"; items: Annotation[] }
+  | {
+      state: "analyzing" | "finalized";
+      items: Assessment[];
+      threshold: number;
+      candidate: number | null;
+      result: CalibrationResult | null;
+      savedId: string | null;
+      reviewed: number;
+      reused: boolean;
+      reservedTrials: number;
+      reserve: number;
+    }
+);
+export type Evidence = {
+  task: ReportIndex["dataset"]["cases"][number];
+  outcome: import("./engine").Trial["outcome"];
+  trace: import("./engine").Trial["trace"];
+  details?: NonNullable<import("./engine").Trial["judge"]>["details"];
+};

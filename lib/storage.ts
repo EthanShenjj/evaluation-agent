@@ -1,4 +1,5 @@
 import { queueSQL } from "./queue-schema";
+import { calibrationSQL } from "./calibration-schema";
 import { TRACE, SCORE, MEDIA, LOG } from "./retention";
 import { createHash } from "node:crypto";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
@@ -111,6 +112,7 @@ export async function install() {
     );
     CREATE INDEX IF NOT EXISTS ek_trial_case ON ek_trials(space,(result->>'caseId'));
     ${queueSQL}
+    ${calibrationSQL}
   `);
 }
 type DB = Pool | PoolClient;

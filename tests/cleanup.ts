@@ -20,7 +20,14 @@ export async function cleanupFixture(dir: string) {
           "SELECT object_key,archive_key FROM ek_runs WHERE space=$1",
           [scope],
         );
-        for (const table of ["ek_trials", "ek_runs", "ek_assets", "ek_spaces"])
+        for (const table of [
+          "ek_calibration_items",
+          "ek_calibrations",
+          "ek_trials",
+          "ek_runs",
+          "ek_assets",
+          "ek_spaces",
+        ])
           await client.query("DELETE FROM " + table + " WHERE space=$1", [scope]);
         return rows.flatMap((r) => [r.object_key, r.archive_key].filter(Boolean) as string[]);
       });

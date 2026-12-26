@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  calibrationQuery,
+  calibrationCommand,
+  calibrationActions,
+  CalibrationConflict,
+} from "../../../lib/calibrations";
 import { scheduleFeed, scheduleCommand } from "../../../lib/schedules";
 import { historyPage } from "../../../lib/plan-history";
 import { datasetById } from "../../../lib/storage";
@@ -6,6 +12,7 @@ import { jobs, jobCommand } from "../../../lib/jobs";
 import { load, mutate, openProject } from "../../../lib/store";
 
 function failure(e: unknown) {
+  if (e instanceof CalibrationConflict) return { error: e.message, status: 409 };
   if (e instanceof z.ZodError) {
     const issue = e.issues[0],
       field = issue.path.join(".");
@@ -42,6 +49,8 @@ const forbidden = () => Response.json({ error: "仅接受本机同源请求" }, 
 export function GET(req: Request) {
   if (!local(req)) return forbidden();
   const p = new URL(req.url).searchParams;
+  if (p.get("view")?.startsWith("calibration"))
+    return respond(async () => calibrationQuery(await openProject(p.get("space")), p));
   if (p.get("view") === "history")
     return respond(async () =>
       historyPage(await openProject(p.get("space")), p.get("id"), p.get("before")),
@@ -72,6 +81,8 @@ export async function POST(req: Request) {
     return Response.json({ error: "JSON 格式错误" }, { status: 400 });
   }
   const space = new URL(req.url).searchParams.get("space");
+  if (calibrationActions.includes(body?.type))
+    return respond(async () => calibrationCommand(await openProject(space), body));
   if (["schedule", "scheduleAction", "readNotice"].includes(body?.type))
     return respond(async () => scheduleCommand(await openProject(space), body));
   if (body?.type === "enqueue" || body?.type === "job")
