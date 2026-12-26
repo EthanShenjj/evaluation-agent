@@ -27,6 +27,27 @@ const apiKey = z
   .regex(/^[!-~]*$/, "Key 只能包含可打印的 ASCII 字符");
 const spaceSchema = z.enum(["demo", "local"]);
 const key = z.string().regex(/^[\w-]+$/);
+
+// Normal and calibration-derived standards share the same asset checks.
+export async function addRubric(
+  db: Parameters<typeof addAsset>[0],
+  space: string,
+  id: string,
+  input: unknown,
+) {
+  const data = rubricSchema.parse(input);
+  const connection = await db.query(
+    "SELECT 1 FROM ek_assets WHERE space=$1 AND kind='connections' AND id=$2 AND value->>'protocol'='chat'",
+    [space, data.connectionId],
+  );
+  if (!connection.rowCount) throw Error("Judge 必须使用对话模型连接");
+  try {
+    await addAsset(db, space, "rubrics", { ...data, id });
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") throw Error("请为评分标准使用新名称");
+    throw error;
+  }
+}
 const action = z.discriminatedUnion("type", [
   z.object({ type: z.literal("policy"), data: policySchema }),
   z.object({ type: z.literal("archive") }).strict(),
@@ -187,10 +208,7 @@ export async function mutate(
     });
     return { state: await workspace(projectId), id: entry.id };
   } else if (a.type === "rubric") {
-    if (connection(a.data.connectionId).protocol !== "chat")
-      throw Error("Judge 必须使用对话模型连接");
-    if (state.rubrics.some((r) => r.name === a.data.name)) throw Error("请为评分标准使用新名称");
-    await addAsset(storage().db, projectId, "rubrics", { ...a.data, id });
+    await addRubric(storage().db, projectId, id, a.data);
   } else if (a.type === "agent") {
     if (state.agents.some((x) => x.name === a.data.name && x.version === a.data.version))
       throw Error("该 Agent 版本已存在");

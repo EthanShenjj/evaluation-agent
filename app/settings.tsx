@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import {
   Cable,
   KeyRound,
@@ -96,7 +96,11 @@ function ConnectionEditor({
             </label>
             <label>
               接口类型
-              <select name="protocol" value={protocol} onChange={(e) => setProtocol(e.target.value)}>
+              <select
+                name="protocol"
+                value={protocol}
+                onChange={(e) => setProtocol(e.target.value)}
+              >
                 <option value="chat">Chat Completions 兼容模型</option>
                 <option value="http">HTTP Agent 服务</option>
               </select>
@@ -107,7 +111,9 @@ function ConnectionEditor({
                 key={protocol}
                 type="url"
                 name="url"
-                defaultValue={protocol === "chat" ? "https://api.openai.com/v1/chat/completions" : ""}
+                defaultValue={
+                  protocol === "chat" ? "https://api.openai.com/v1/chat/completions" : ""
+                }
                 placeholder="https://example.com/agent/run"
                 required
               />
@@ -126,7 +132,9 @@ function ConnectionEditor({
         {!remove ? (
           <>
             <KeyInput required={!!entry} />
-            <p>密钥在本机加密保存，调用时以 Bearer 方式发送。请确认地址可信，保存后不能修改目标地址。</p>
+            <p>
+              密钥在本机加密保存，调用时以 Bearer 方式发送。请确认地址可信，保存后不能修改目标地址。
+            </p>
           </>
         ) : (
           <p className="error">清除后，引用此连接的所有版本和评分标准都将不带密钥发起请求。</p>
@@ -386,7 +394,11 @@ function RubricEditor({
     </Modal>
   );
 }
-export function Rubrics({ work, save, go }: Props) {
+export function Rubrics({ work, save, go, selected }: Props & { selected?: string }) {
+  useEffect(() => {
+    if (selected)
+      document.getElementById("rubric-" + selected)?.scrollIntoView({ block: "center" });
+  }, [selected]);
   const [edit, setEdit] = useState<Rubric | "new">();
   const available = work.connections.some((c) => c.protocol === "chat");
   return (
@@ -417,16 +429,19 @@ export function Rubrics({ work, save, go }: Props) {
         </div>
       )}
       {work.rubrics.map((r) => (
-        <div className="connection" key={r.id}>
+        <div className="connection" key={r.id} id={"rubric-" + r.id}>
           <div className="between">
-            <h3>{r.name}</h3>
+            <h3>
+              {r.name} {r.id === selected && <small className="violet">校准后另存</small>}
+            </h3>
             <button onClick={() => setEdit(r)}>
               <Copy size={14} />
               编辑并另存
             </button>
           </div>
           <p>
-            {work.connections.find((c) => c.id === r.connectionId)?.model}　·　及格线 {r.threshold} 分
+            {work.connections.find((c) => c.id === r.connectionId)?.model}　·　及格线 {r.threshold}{" "}
+            分
           </p>
           <details>
             <summary>{r.dimensions.map((d) => d.name).join(" / ")}</summary>

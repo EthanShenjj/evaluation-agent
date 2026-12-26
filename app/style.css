@@ -2560,3 +2560,62 @@ form .thresholds label:not(.file) {
     margin-inline-start: 0;
   }
 }
+.ca-threshold input[type="number"] {
+  width: 88px;
+}
+.ca-compare {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.ca-compare > div {
+  background: #fafafe;
+  padding: 14px 18px;
+}
+.ca-compare div div {
+  color: var(--muted);
+  font-size: 16px;
+  margin: 4px 0;
+}
+.ca-compare strong {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ca-confirm {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+form.ca-confirm {
+  gap: 6px;
+}
+.ca-confirm .row {
+  align-items: flex-end;
+  gap: 12px;
+}
+.ca-confirm label {
+  flex: 1 1 200px;
+}
+@media (max-width: 780px) {
+  .ca-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ca-compare > div {
+    padding: 10px 12px;
+  }
+  .ca-compare h3 {
+    float: left;
+    margin-top: 7px;
+  }
+  .ca-compare div div {
+    text-align: right;
+  }
+  .ca-compare small {
+    display: block;
+    clear: both;
+  }
+}

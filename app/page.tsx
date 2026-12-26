@@ -138,6 +138,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
   const [calibration, setCalibration] = useState<string | undefined>(() =>
     calibrationHash(space) ? "" : undefined,
   );
+  const [newRubric, setNewRubric] = useState<string>();
   const [work, setWork] = useState<Workspace>(),
     [page, setPage] = useState(calibration !== undefined ? 5 : 0),
     [days, setDays] = useState(7);
@@ -208,6 +209,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
   }
   function go(p: number) {
     setCalibration(undefined);
+    setNewRubric(undefined);
     setHistoryId(undefined);
     setTab("runs");
     watch(undefined);
@@ -624,10 +626,24 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
                   </button>
                 </div>
                 {calibration !== undefined ? (
-                  <Calibrations space={space} runs={work.runs} source={calibration} />
+                  <Calibrations
+                    space={space}
+                    runs={work.runs}
+                    source={calibration}
+                    refresh={async () => {
+                      const fresh: Workspace = await api(space);
+                      setWork((current) =>
+                        current ? { ...current, rubrics: fresh.rubrics } : current,
+                      );
+                    }}
+                    viewRubric={(id) => {
+                      setNewRubric(id);
+                      setCalibration(undefined);
+                    }}
+                  />
                 ) : (
                   <>
-                    <Rubrics work={work} {...settings} />
+                    <Rubrics work={work} selected={newRubric} {...settings} />
                     <section className="panel padded stack">
                       <h2>内置评分规则</h2>
                       <p>

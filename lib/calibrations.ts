@@ -1,4 +1,5 @@
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
+import { addRubric } from "./store";
 import { z } from "zod";
 import type { PoolClient } from "pg";
 import {
@@ -50,6 +51,13 @@ const action = z.discriminatedUnion("type", [
     revision,
     finishInsufficient: z.boolean().optional(),
   }),
+  z.strictObject({
+    type: z.literal("finalizeCalibration"),
+    id,
+    revision,
+    candidate: z.int().min(1).max(100),
+  }),
+  z.strictObject({ type: z.literal("saveCalibratedRubric"), id, revision, name }),
 ]);
 export const calibrationActions = action.options.map((s) => s.shape.type.value);
 export class CalibrationConflict extends Error {
@@ -291,6 +299,57 @@ export async function calibrationCommand(p: Project, body: unknown) {
     if (a.type === "createCalibration") return create(db, p, a);
     const t = await head(db, p.id, a.id, true);
     const args = [p.id, t.id];
+    if (a.type === "saveCalibratedRubric") {
+      if (t.saved_id) return { id: t.id, savedId: t.saved_id };
+      if (t.revision !== a.revision) throw new CalibrationConflict();
+      if (
+        t.state !== "finalized" ||
+        t.result?.reason !== "candidate" ||
+        !t.candidate ||
+        !t.result.tuning.adjustable
+      )
+        throw Error("尚未确定可另存的候选及格线");
+      const rubric = t.summary.rubric!;
+      const savedId = randomUUID();
+      await addRubric(db, p.id, savedId, {
+        name: a.name,
+        connectionId: rubric.connectionId,
+        dimensions: rubric.dimensions,
+        threshold: t.candidate,
+      });
+      await db.query(`UPDATE ek_calibrations SET ${bump},saved_id=$3 WHERE space=$1 AND id=$2`, [
+        ...args,
+        savedId,
+      ]);
+      return { id: t.id, savedId };
+    }
+    if (a.type === "finalizeCalibration") {
+      if (t.state !== "analyzing" || t.revision !== a.revision) throw new CalibrationConflict();
+      const rows = (await readRows(db, p.id, t)).map(assessment);
+      const tuning = analyze(
+        rows.filter((r) => !r.held),
+        t.threshold,
+        a.candidate,
+      );
+      if (!tuning.adjustable && a.candidate !== t.threshold)
+        throw Error("没有可调整默认及格线的有效样本");
+      const result: CalibrationResult = {
+        reason: a.candidate === t.threshold ? "original" : "candidate",
+        tuning,
+        validation: t.preview.reserve
+          ? analyze(
+              rows.filter((r) => r.held),
+              t.threshold,
+              a.candidate,
+            )
+          : undefined,
+      };
+      await db.query(
+        `UPDATE ek_calibrations SET ${bump},state='finalized',candidate=$3,result=$4 WHERE space=$1 AND id=$2`,
+        [...args, a.candidate, result],
+      );
+      return { id: t.id };
+    }
     if (t.state !== "labeling") throw new CalibrationConflict();
     if (a.type === "labelCalibration") {
       if (a.taskRevision !== undefined && t.revision !== a.taskRevision)

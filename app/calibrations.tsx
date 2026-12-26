@@ -276,10 +276,14 @@ export function Calibrations({
   space,
   runs,
   source,
+  refresh,
+  viewRubric,
 }: {
   space: string;
   runs: Summary[];
   source: string;
+  refresh: () => Promise<void>;
+  viewRubric: (id: string) => void;
 }) {
   const [id, select] = useState(() => calibrationHash(space));
   const [from, setFrom] = useState(source);
@@ -324,7 +328,13 @@ export function Calibrations({
         (task.state === "labeling" ? (
           <Labeling task={task} space={space} update={query.update} reload={query.reload} />
         ) : (
-          <CalibrationAnalysis task={task} space={space} />
+          <CalibrationAnalysis
+            task={task}
+            space={space}
+            reload={query.reload}
+            refresh={refresh}
+            viewRubric={viewRubric}
+          />
         ))}
     </div>
   );

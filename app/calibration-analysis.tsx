@@ -5,22 +5,15 @@ import {
   labels,
   tags,
   type Assessment,
-  type Calibration,
   type Matrix,
   type Evidence,
 } from "../lib/calibration";
 import { Modal, pct } from "./shared";
 import { useRead, EvidenceView } from "./calibration-ui";
+import { Threshold, rates, type AnalysisProps } from "./calibration-threshold";
 
-type Task = Extract<Calibration, { state: "analyzing" | "finalized" }>;
+type Task = AnalysisProps["task"];
 const cells = { TP: "正确通过", FN: "误拒", FP: "误放", TN: "正确拒绝" };
-function rates(m: Matrix) {
-  return [
-    { name: "一致率", n: m.TP + m.TN, d: m.TP + m.TN + m.FP + m.FN, empty: "没有明确标注" },
-    { name: "误放率", n: m.FP, d: m.FP + m.TN, empty: "没有人工不通过样本" },
-    { name: "误拒率", n: m.FN, d: m.FN + m.TP, empty: "没有人工通过样本" },
-  ];
-}
 function Detail({
   row,
   task,
@@ -65,22 +58,37 @@ function Detail({
     </Modal>
   );
 }
-export function CalibrationAnalysis({ task, space }: { task: Task; space: string }) {
+export function CalibrationAnalysis(props: AnalysisProps) {
+  const { task, space } = props;
+  const [held, setHeld] = useState(!!task.result?.validation);
+  const [line, setLine] = useState(String(task.candidate ?? task.threshold));
+  const [flipped, setFlipped] = useState(false);
+  const candidate = Number(line);
+  const valid = Number.isInteger(candidate) && candidate >= 1 && candidate <= 100;
   const [cell, setCell] = useState<keyof Matrix>();
   const [tag, setTag] = useState("");
   const [detail, inspect] = useState<Assessment>();
-  const rows = task.items.filter((r) => !r.held);
-  const a = analyze(rows, task.threshold, task.threshold);
+  const rows = task.items.filter((r) => r.held === held);
+  const a =
+    (held ? task.result?.validation : task.result?.tuning) ??
+    analyze(rows, task.threshold, valid ? candidate : task.threshold);
   const m = a.before;
+  const changes = new Set([...a.toPass, ...a.toFail]);
   const shown = rows.filter(
-    (r) => (!cell || classify(r, task.threshold) === cell) && (!tag || tag === r.tag),
+    (r) =>
+      (!cell || classify(r, task.threshold) === cell) &&
+      (!tag || tag === r.tag) &&
+      (!flipped || changes.has(r.index)),
   );
   function square(key: keyof Matrix) {
     return (
       <button
         className={key === "FP" || key === "FN" ? "ca-error-cell" : "ca-match"}
         aria-pressed={cell === key}
-        onClick={() => setCell(cell === key ? undefined : key)}
+        onClick={() => {
+          setFlipped(false);
+          setCell(cell === key ? undefined : key);
+        }}
       >
         <span>{cells[key]}</span>
         <b>{m[key]}</b>
@@ -89,9 +97,27 @@ export function CalibrationAnalysis({ task, space }: { task: Task; space: string
   }
   return (
     <>
+      {task.result?.validation && (
+        <div className="row">
+          {[false, true].map((v) => (
+            <button
+              key={String(v)}
+              aria-pressed={held === v}
+              onClick={() => {
+                setCell(undefined);
+                setFlipped(false);
+                setTag("");
+                setHeld(v);
+              }}
+            >
+              {v ? "验证组" : "调参组"} · {v ? task.reserve : task.result!.tuning.cases} 个用例
+            </button>
+          ))}
+        </div>
+      )}
       <section className="panel padded stack">
         <div className="between">
-          <h2>调参组 · 原始判定</h2>
+          <h2>{held ? "验证组" : "调参组"} · 原始判定</h2>
           <small>
             {a.cases} 个用例　有效标注 {a.valid}/{a.total}（{pct(a.valid, a.total)}）
           </small>
@@ -122,15 +148,38 @@ export function CalibrationAnalysis({ task, space }: { task: Task; space: string
           误放率按人工不通过样本计算，误拒率按人工通过样本计算。无法判断的记录不参与比较。
           {task.reviewed > 0 && "入选样本中有 " + task.reviewed + " 条已有历史复核。"}
           {task.reused && "这份报告已用于其他校准任务。"}
-          {task.reserve
-            ? "已预留 " + task.reserve + " 个用例，确认及格线后可查看验证结果。"
-            : "未预留验证样本，仅在调参样本上试算。"}
+          {task.state === "finalized" && task.reserve
+            ? "两组独立统计，结果仅代表本次样本。"
+            : task.reserve
+              ? "已预留 " + task.reserve + " 个用例，确认及格线后可查看验证结果。"
+              : "未预留验证样本，仅在调参样本上试算。"}
         </p>
       </section>
+      {task.result?.reason === "insufficient" ? (
+        <div className="notice">数据不足，调参组没有明确的人工标注，无法试算或另存。</div>
+      ) : (
+        <Threshold
+          {...props}
+          analysis={a}
+          line={line}
+          setLine={(v) => {
+            setLine(v);
+            setFlipped(false);
+          }}
+          valid={valid}
+          held={held}
+          flipped={flipped}
+          toggle={() => {
+            setFlipped(!flipped);
+            setCell(undefined);
+            setTag("");
+          }}
+        />
+      )}
       <section className="panel">
         <div className="panel-head">
           <h2>
-            {cell ? cells[cell] : "样本明细"} · {shown.length}
+            {flipped ? "判定变化" : cell ? cells[cell] : "样本明细"} · {shown.length}
           </h2>
           <div className="row">
             <select value={tag} aria-label="筛选原因标签" onChange={(e) => setTag(e.target.value)}>
@@ -151,7 +200,8 @@ export function CalibrationAnalysis({ task, space }: { task: Task; space: string
                   "人工结论",
                   "Judge 分数",
                   "生效及格线",
-                  "判定",
+                  "原始判定",
+                  "候选判定",
                   "人工依据",
                   "",
                 ].map((k) => (
@@ -162,6 +212,7 @@ export function CalibrationAnalysis({ task, space }: { task: Task; space: string
             <tbody>
               {shown.map((r) => {
                 const kind = classify(r, task.threshold);
+                const next = valid ? classify(r, candidate) : undefined;
                 return (
                   <tr key={r.index}>
                     <td>
@@ -177,6 +228,9 @@ export function CalibrationAnalysis({ task, space }: { task: Task; space: string
                     </td>
                     <td className={kind === "FP" || kind === "FN" ? "bad" : ""}>
                       {kind ? cells[kind] : "不计入"}
+                    </td>
+                    <td className={changes.has(r.index) ? "violet" : ""}>
+                      {next ? cells[next] : "—"}
                     </td>
                     <td className="ca-note">
                       {r.tag && r.tag + " · "}

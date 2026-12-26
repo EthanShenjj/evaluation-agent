@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanupFixture } from "./cleanup";
 import { mutate, openProject } from "../lib/store";
-import { readRun, storage, workspace } from "../lib/storage";
+import { readRun, workspace } from "../lib/storage";
 import { scheduleCommand, scheduleFeed } from "../lib/schedules";
 import { archive } from "../lib/archive";
 import { dayMs } from "../lib/retention";
@@ -199,6 +199,37 @@ test("校准任务隔离、无提示标注、归档、验证组和原始报告�
     "机器依据",
   );
 
+  const finalize = { type: "finalizeCalibration", id, revision: analysis.revision, candidate: 81 };
+  const copy = { type: "saveCalibratedRubric", id, revision: analysis.revision, name: "校准后" };
+  await assert.rejects(post(copy), /尚未确定/);
+  await assert.rejects(post({ ...finalize, candidate: 75.5 }));
+  await assert.rejects(post({ ...finalize, revision: 2 }), CalibrationConflict);
+  await post(finalize);
+  await assert.rejects(post({ ...finalize, candidate: 73 }), CalibrationConflict);
+  const locked = await calibrationDetail(p, id);
+  assert.equal(locked.state, "finalized");
+  assert.equal(locked.candidate, 81);
+  assert.equal(locked.result?.tuning.toFail.length, 3);
+  assert.deepEqual(locked.result?.validation?.toFail, [hidden]);
+  assert.equal((await calibrationItem(p, id, hidden)).details?.[0].reason, "机器依据");
+  copy.revision = locked.revision;
+  await assert.rejects(post({ ...copy, threshold: 55 }));
+  await assert.rejects(post({ ...copy, name: "标准" }), /新名称/);
+  assert.deepEqual(await calibrationDetail(p, id), locked);
+  const [saved, again] = await Promise.all([post(copy), post(copy)]);
+  assert.deepEqual(saved, again);
+  const { rubrics } = await workspace(p.id);
+  assert.equal(rubrics.length, 2);
+  assert.equal(rubrics[1].threshold, 75);
+  assert.equal(rubrics[1].id, rubricId);
+  assert.deepEqual(saved, { id, savedId: rubrics[0].id });
+  assert.deepEqual(rubrics[0], {
+    ...rubrics[1],
+    id: rubrics[0].id,
+    threshold: 81,
+    name: copy.name,
+  });
+
   const second = randomUUID();
   await post({ ...cmd, id: second, runId: imported, count: 1, reserve: 0 });
   const idx = (await calibrationDetail(p, second)).items[0].index;
@@ -209,6 +240,19 @@ test("校准任务隔离、无提示标注、归档、验证组和原始报告�
   const insufficient = await calibrationDetail(p, second);
   assert.equal(insufficient.state, "finalized");
   assert.equal(insufficient.result?.reason, "insufficient");
+  await assert.rejects(post({ ...copy, id: second, revision: insufficient.revision }), /尚未确定/);
+  const unchanged = randomUUID();
+  await post({ ...cmd, id: unchanged, count: 1, reserve: 0 });
+  const single = await calibrationDetail(p, unchanged);
+  await post({ ...label, id: unchanged, index: single.items[0].index });
+  await post({ ...submit, id: unchanged, revision: 2 });
+  await post({ ...finalize, id: unchanged, revision: 3, candidate: 75 });
+  const kept = await calibrationDetail(p, unchanged);
+  assert.equal(kept.state, "finalized");
+  assert.equal(kept.reused, true);
+  assert.equal(kept.result?.reason, "original");
+  assert.equal(kept.result?.validation, undefined);
+  await assert.rejects(post({ ...copy, id: unchanged, revision: 4 }), /尚未确定/);
   assert.deepEqual(await scheduleFeed(p), plans);
   assert.deepEqual(await readRun(p.id, runId, false), original);
   assert.equal(calls, before);
