@@ -72,6 +72,7 @@ export const notificationSchema = z
   .strict();
 export type Policy = z.infer<typeof notificationSchema>;
 export type Plan = {
+  reason?: string;
   baseline?: import("./regression").Baseline;
   id: string;
   revision: number;

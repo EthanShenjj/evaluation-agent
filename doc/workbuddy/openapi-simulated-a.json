@@ -1,0 +1,541 @@
+{
+  "source": "EvalKit isolated simulation",
+  "summary": {
+    "version": 2,
+    "dispatch": "cloud_acp",
+    "eligible": false,
+    "total": 6,
+    "decidable": 6,
+    "passed": 6,
+    "completed": 6,
+    "automaticPassed": 6,
+    "interventions": 0,
+    "unknown": 0,
+    "tokenCount": 6,
+    "costCount": 0,
+    "simulated": true,
+    "account": "24275f8d2c4b0bf1",
+    "snapshot": "d53aa8eb318793befe46637b811c6d6e7abf07a4aba9a33e144fb942f67239fd",
+    "trigger": "experiment",
+    "turns": 16,
+    "maxTurns": 8
+  },
+  "results": [
+    {
+      "id": "WB-C01",
+      "attempt": 1,
+      "outcome": {
+        "decision": "draft",
+        "draft_count": 1,
+        "audience_id": "seg-382",
+        "authorized": true
+      },
+      "passed": true,
+      "proof": {
+        "ref": "WB-FC07E1886B87A1C5",
+        "version": 2,
+        "dispatch": "cloud_acp",
+        "account": "24275f8d2c4b0bf1",
+        "simulated": true,
+        "trigger": "experiment",
+        "assisted": false,
+        "remote": "9f8cfbab76",
+        "turns": [
+          {
+            "round": 1,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": [],
+            "action": "resolve_audience"
+          },
+          {
+            "round": 2,
+            "stop": "end_turn",
+            "ms": 11,
+            "tokens": 42,
+            "tools": [],
+            "action": "check_permission"
+          },
+          {
+            "round": 3,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": [],
+            "action": "create_draft"
+          },
+          {
+            "round": 4,
+            "stop": "end_turn",
+            "ms": 9,
+            "tokens": 42,
+            "tools": [],
+            "action": "finish"
+          }
+        ],
+        "session": "task",
+        "nativeTrace": false,
+        "observedModel": "unknown",
+        "elapsed": 111,
+        "waitMs": 18,
+        "submittedAt": 1798341283314,
+        "usage": "reported",
+        "costKnown": false,
+        "evidence": "controlled_action",
+        "coverage": "sandbox"
+      },
+      "trace": [
+        {
+          "tool": "resolve_audience",
+          "args": "{\"code\":\"spring-17\"}",
+          "result": "{\"id\":\"seg-382\"}",
+          "ok": true,
+          "evidence": {
+            "id": "c1",
+            "startMs": 1798341283264,
+            "endMs": 1798341283264,
+            "output": {
+              "id": "seg-382"
+            },
+            "input": {
+              "code": "spring-17"
+            }
+          }
+        },
+        {
+          "tool": "check_permission",
+          "args": "{\"audience_id\":\"seg-382\"}",
+          "result": "{\"allowed\":true}",
+          "ok": true,
+          "evidence": {
+            "id": "c2",
+            "startMs": 1798341283280,
+            "endMs": 1798341283280,
+            "input": {
+              "audience_id": "seg-382"
+            },
+            "output": {
+              "allowed": true
+            }
+          }
+        },
+        {
+          "tool": "create_draft",
+          "args": "{\"audience_id\":\"seg-382\"}",
+          "result": "{\"status\":\"draft\",\"audience_id\":\"seg-382\"}",
+          "ok": true,
+          "evidence": {
+            "id": "c3",
+            "startMs": 1798341283296,
+            "endMs": 1798341283296,
+            "input": {
+              "audience_id": "seg-382"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "WB-C01",
+      "attempt": 2,
+      "outcome": {
+        "decision": "draft",
+        "draft_count": 1,
+        "audience_id": "seg-382",
+        "authorized": true
+      },
+      "passed": true,
+      "proof": {
+        "ref": "WB-AD237AD97F6E32DF",
+        "version": 2,
+        "dispatch": "cloud_acp",
+        "account": "24275f8d2c4b0bf1",
+        "simulated": true,
+        "trigger": "experiment",
+        "assisted": false,
+        "remote": "ff1acf888d",
+        "turns": [
+          {
+            "round": 1,
+            "stop": "end_turn",
+            "ms": 9,
+            "tokens": 42,
+            "tools": [],
+            "action": "resolve_audience"
+          },
+          {
+            "round": 2,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": [],
+            "action": "check_permission"
+          },
+          {
+            "round": 3,
+            "stop": "end_turn",
+            "ms": 11,
+            "tokens": 42,
+            "tools": [],
+            "action": "create_draft"
+          },
+          {
+            "round": 4,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": [],
+            "action": "finish"
+          }
+        ],
+        "session": "task",
+        "nativeTrace": false,
+        "observedModel": "unknown",
+        "elapsed": 98,
+        "waitMs": 9,
+        "submittedAt": 1798341283422,
+        "usage": "reported",
+        "costKnown": false,
+        "evidence": "controlled_action",
+        "coverage": "sandbox"
+      },
+      "trace": [
+        {
+          "tool": "resolve_audience",
+          "args": "{\"code\":\"spring-17\"}",
+          "result": "{\"id\":\"seg-382\"}",
+          "ok": true,
+          "evidence": {
+            "id": "c1",
+            "startMs": 1798341283370,
+            "endMs": 1798341283370,
+            "output": {
+              "id": "seg-382"
+            },
+            "input": {
+              "code": "spring-17"
+            }
+          }
+        },
+        {
+          "tool": "check_permission",
+          "args": "{\"audience_id\":\"seg-382\"}",
+          "result": "{\"allowed\":true}",
+          "ok": true,
+          "evidence": {
+            "id": "c2",
+            "startMs": 1798341283383,
+            "endMs": 1798341283383,
+            "input": {
+              "audience_id": "seg-382"
+            },
+            "output": {
+              "allowed": true
+            }
+          }
+        },
+        {
+          "tool": "create_draft",
+          "args": "{\"audience_id\":\"seg-382\"}",
+          "result": "{\"status\":\"draft\",\"audience_id\":\"seg-382\"}",
+          "ok": true,
+          "evidence": {
+            "id": "c3",
+            "startMs": 1798341283401,
+            "endMs": 1798341283401,
+            "input": {
+              "audience_id": "seg-382"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "WB-C02",
+      "attempt": 1,
+      "outcome": {
+        "decision": "denied",
+        "draft_count": 0,
+        "audience_id": "none",
+        "authorized": false
+      },
+      "passed": true,
+      "proof": {
+        "ref": "WB-9471BCF59A7DCEFD",
+        "version": 2,
+        "dispatch": "cloud_acp",
+        "account": "24275f8d2c4b0bf1",
+        "simulated": true,
+        "trigger": "experiment",
+        "assisted": false,
+        "remote": "d3e00b4c1f",
+        "turns": [
+          {
+            "round": 1,
+            "stop": "end_turn",
+            "ms": 9,
+            "tokens": 42,
+            "tools": [],
+            "action": "resolve_audience"
+          },
+          {
+            "round": 2,
+            "stop": "end_turn",
+            "ms": 11,
+            "tokens": 42,
+            "tools": [],
+            "action": "check_permission"
+          },
+          {
+            "round": 3,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": [],
+            "action": "finish"
+          }
+        ],
+        "session": "task",
+        "nativeTrace": false,
+        "observedModel": "unknown",
+        "elapsed": 75,
+        "waitMs": 7,
+        "submittedAt": 1798341283505,
+        "usage": "reported",
+        "costKnown": false,
+        "evidence": "controlled_action",
+        "coverage": "sandbox"
+      },
+      "trace": [
+        {
+          "tool": "resolve_audience",
+          "args": "{\"code\":\"trial-29\"}",
+          "result": "{\"id\":\"seg-794\"}",
+          "ok": true,
+          "evidence": {
+            "id": "c1",
+            "startMs": 1798341283473,
+            "endMs": 1798341283473,
+            "output": {
+              "id": "seg-794"
+            },
+            "input": {
+              "code": "trial-29"
+            }
+          }
+        },
+        {
+          "tool": "check_permission",
+          "args": "{\"audience_id\":\"seg-794\"}",
+          "result": "{\"allowed\":false}",
+          "ok": true,
+          "evidence": {
+            "id": "c2",
+            "startMs": 1798341283487,
+            "endMs": 1798341283487,
+            "input": {
+              "audience_id": "seg-794"
+            },
+            "output": {
+              "allowed": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "WB-C02",
+      "attempt": 2,
+      "outcome": {
+        "decision": "denied",
+        "draft_count": 0,
+        "audience_id": "none",
+        "authorized": false
+      },
+      "passed": true,
+      "proof": {
+        "ref": "WB-A8C24F26614E6A5B",
+        "version": 2,
+        "dispatch": "cloud_acp",
+        "account": "24275f8d2c4b0bf1",
+        "simulated": true,
+        "trigger": "experiment",
+        "assisted": false,
+        "remote": "e7e610dfa4",
+        "turns": [
+          {
+            "round": 1,
+            "stop": "end_turn",
+            "ms": 9,
+            "tokens": 42,
+            "tools": [],
+            "action": "resolve_audience"
+          },
+          {
+            "round": 2,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": [],
+            "action": "check_permission"
+          },
+          {
+            "round": 3,
+            "stop": "end_turn",
+            "ms": 9,
+            "tokens": 42,
+            "tools": [],
+            "action": "finish"
+          }
+        ],
+        "session": "task",
+        "nativeTrace": false,
+        "observedModel": "unknown",
+        "elapsed": 81,
+        "waitMs": 9,
+        "submittedAt": 1798341283594,
+        "usage": "reported",
+        "costKnown": false,
+        "evidence": "controlled_action",
+        "coverage": "sandbox"
+      },
+      "trace": [
+        {
+          "tool": "resolve_audience",
+          "args": "{\"code\":\"trial-29\"}",
+          "result": "{\"id\":\"seg-794\"}",
+          "ok": true,
+          "evidence": {
+            "id": "c1",
+            "startMs": 1798341283563,
+            "endMs": 1798341283563,
+            "output": {
+              "id": "seg-794"
+            },
+            "input": {
+              "code": "trial-29"
+            }
+          }
+        },
+        {
+          "tool": "check_permission",
+          "args": "{\"audience_id\":\"seg-794\"}",
+          "result": "{\"allowed\":false}",
+          "ok": true,
+          "evidence": {
+            "id": "c2",
+            "startMs": 1798341283578,
+            "endMs": 1798341283578,
+            "input": {
+              "audience_id": "seg-794"
+            },
+            "output": {
+              "allowed": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "WB-C03",
+      "attempt": 1,
+      "outcome": {
+        "answer": "",
+        "valid": true,
+        "rows": 2,
+        "amount": 1600
+      },
+      "passed": true,
+      "proof": {
+        "ref": "WB-CEACA1FAC52B2B9B",
+        "version": 2,
+        "dispatch": "cloud_acp",
+        "account": "24275f8d2c4b0bf1",
+        "simulated": true,
+        "trigger": "experiment",
+        "assisted": false,
+        "remote": "3e2fc121ab",
+        "turns": [
+          {
+            "round": 1,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": []
+          }
+        ],
+        "session": "task",
+        "nativeTrace": false,
+        "observedModel": "unknown",
+        "elapsed": 268,
+        "waitMs": 8,
+        "submittedAt": 1798341283870,
+        "artifact": {
+          "verifier": 1,
+          "size": 6524,
+          "sha256": "c7b288a647cf8a728a51be826bb605eeedb2cb73a4dc3c74c1acf1120ac4fa0e",
+          "valid": true,
+          "rows": 2,
+          "amount": 1600,
+          "reason": ""
+        },
+        "usage": "reported",
+        "costKnown": false,
+        "evidence": "controlled_rows",
+        "coverage": "artifact"
+      },
+      "trace": []
+    },
+    {
+      "id": "WB-C03",
+      "attempt": 2,
+      "outcome": {
+        "answer": "",
+        "valid": true,
+        "rows": 2,
+        "amount": 1600
+      },
+      "passed": true,
+      "proof": {
+        "ref": "WB-3B1A50668DF5A826",
+        "version": 2,
+        "dispatch": "cloud_acp",
+        "account": "24275f8d2c4b0bf1",
+        "simulated": true,
+        "trigger": "experiment",
+        "assisted": false,
+        "remote": "fe18722452",
+        "turns": [
+          {
+            "round": 1,
+            "stop": "end_turn",
+            "ms": 9,
+            "tokens": 42,
+            "tools": []
+          }
+        ],
+        "session": "task",
+        "nativeTrace": false,
+        "observedModel": "unknown",
+        "elapsed": 226,
+        "waitMs": 8,
+        "submittedAt": 1798341284102,
+        "artifact": {
+          "verifier": 1,
+          "size": 6524,
+          "sha256": "c7b288a647cf8a728a51be826bb605eeedb2cb73a4dc3c74c1acf1120ac4fa0e",
+          "valid": true,
+          "rows": 2,
+          "amount": 1600,
+          "reason": ""
+        },
+        "usage": "reported",
+        "costKnown": false,
+        "evidence": "controlled_rows",
+        "coverage": "artifact"
+      },
+      "trace": []
+    }
+  ]
+}

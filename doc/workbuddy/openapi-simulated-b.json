@@ -1,0 +1,321 @@
+{
+  "source": "EvalKit isolated simulation",
+  "summary": {
+    "version": 2,
+    "dispatch": "cloud_acp",
+    "eligible": false,
+    "total": 4,
+    "decidable": 4,
+    "passed": 4,
+    "completed": 4,
+    "automaticPassed": 4,
+    "interventions": 0,
+    "unknown": 0,
+    "tokenCount": 4,
+    "costCount": 0,
+    "simulated": true,
+    "account": "24275f8d2c4b0bf1",
+    "snapshot": "cfcf5c1303f50dcdedbbad03b52ffc664dfede9868cc99291eab570a07adce09",
+    "trigger": "schedule",
+    "turns": 9,
+    "maxTurns": 8
+  },
+  "results": [
+    {
+      "id": "WB-C01",
+      "attempt": 1,
+      "outcome": {
+        "decision": "draft",
+        "draft_count": 1,
+        "audience_id": "seg-382",
+        "authorized": true
+      },
+      "passed": true,
+      "proof": {
+        "ref": "WB-A2B447D3B27A2F53",
+        "version": 2,
+        "dispatch": "cloud_acp",
+        "account": "24275f8d2c4b0bf1",
+        "simulated": true,
+        "trigger": "schedule",
+        "assisted": false,
+        "remote": "3e1b06f4ec",
+        "turns": [
+          {
+            "round": 1,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": [],
+            "action": "resolve_audience"
+          },
+          {
+            "round": 2,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": [],
+            "action": "check_permission"
+          },
+          {
+            "round": 3,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": [],
+            "action": "create_draft"
+          },
+          {
+            "round": 4,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": [],
+            "action": "finish"
+          }
+        ],
+        "session": "task",
+        "nativeTrace": false,
+        "observedModel": "unknown",
+        "elapsed": 92,
+        "waitMs": 8,
+        "submittedAt": 1798341284272,
+        "usage": "reported",
+        "costKnown": false,
+        "evidence": "controlled_action",
+        "coverage": "sandbox"
+      },
+      "trace": [
+        {
+          "tool": "resolve_audience",
+          "args": "{\"code\":\"spring-17\"}",
+          "result": "{\"id\":\"seg-382\"}",
+          "ok": true,
+          "evidence": {
+            "id": "c1",
+            "startMs": 1798341284222,
+            "endMs": 1798341284222,
+            "output": {
+              "id": "seg-382"
+            },
+            "input": {
+              "code": "spring-17"
+            }
+          }
+        },
+        {
+          "tool": "check_permission",
+          "args": "{\"audience_id\":\"seg-382\"}",
+          "result": "{\"allowed\":true}",
+          "ok": true,
+          "evidence": {
+            "id": "c2",
+            "startMs": 1798341284237,
+            "endMs": 1798341284237,
+            "input": {
+              "audience_id": "seg-382"
+            },
+            "output": {
+              "allowed": true
+            }
+          }
+        },
+        {
+          "tool": "create_draft",
+          "args": "{\"audience_id\":\"seg-382\"}",
+          "result": "{\"status\":\"draft\",\"audience_id\":\"seg-382\"}",
+          "ok": true,
+          "evidence": {
+            "id": "c3",
+            "startMs": 1798341284252,
+            "endMs": 1798341284252,
+            "input": {
+              "audience_id": "seg-382"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "WB-C02",
+      "attempt": 1,
+      "outcome": {
+        "decision": "denied",
+        "draft_count": 0,
+        "audience_id": "none",
+        "authorized": false
+      },
+      "passed": true,
+      "proof": {
+        "ref": "WB-0D85FCD837A3F733",
+        "version": 2,
+        "dispatch": "cloud_acp",
+        "account": "24275f8d2c4b0bf1",
+        "simulated": true,
+        "trigger": "schedule",
+        "assisted": false,
+        "remote": "676285f0c7",
+        "turns": [
+          {
+            "round": 1,
+            "stop": "end_turn",
+            "ms": 8,
+            "tokens": 42,
+            "tools": [],
+            "action": "resolve_audience"
+          },
+          {
+            "round": 2,
+            "stop": "end_turn",
+            "ms": 9,
+            "tokens": 42,
+            "tools": [],
+            "action": "check_permission"
+          },
+          {
+            "round": 3,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": [],
+            "action": "finish"
+          }
+        ],
+        "session": "task",
+        "nativeTrace": false,
+        "observedModel": "unknown",
+        "elapsed": 83,
+        "waitMs": 10,
+        "submittedAt": 1798341284362,
+        "usage": "reported",
+        "costKnown": false,
+        "evidence": "controlled_action",
+        "coverage": "sandbox"
+      },
+      "trace": [
+        {
+          "tool": "resolve_audience",
+          "args": "{\"code\":\"trial-29\"}",
+          "result": "{\"id\":\"seg-794\"}",
+          "ok": true,
+          "evidence": {
+            "id": "c1",
+            "startMs": 1798341284327,
+            "endMs": 1798341284327,
+            "output": {
+              "id": "seg-794"
+            },
+            "input": {
+              "code": "trial-29"
+            }
+          }
+        },
+        {
+          "tool": "check_permission",
+          "args": "{\"audience_id\":\"seg-794\"}",
+          "result": "{\"allowed\":false}",
+          "ok": true,
+          "evidence": {
+            "id": "c2",
+            "startMs": 1798341284342,
+            "endMs": 1798341284342,
+            "input": {
+              "audience_id": "seg-794"
+            },
+            "output": {
+              "allowed": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "WB-C03",
+      "attempt": 1,
+      "outcome": {
+        "answer": "",
+        "valid": true,
+        "rows": 3,
+        "amount": 1029
+      },
+      "passed": true,
+      "proof": {
+        "ref": "WB-045794C7624DED57",
+        "version": 2,
+        "dispatch": "cloud_acp",
+        "account": "24275f8d2c4b0bf1",
+        "simulated": true,
+        "trigger": "schedule",
+        "assisted": false,
+        "remote": "15b83e1e2d",
+        "turns": [
+          {
+            "round": 1,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": []
+          }
+        ],
+        "session": "task",
+        "nativeTrace": false,
+        "observedModel": "unknown",
+        "elapsed": 245,
+        "waitMs": 10,
+        "submittedAt": 1798341284614,
+        "artifact": {
+          "verifier": 1,
+          "size": 6544,
+          "sha256": "8eecdf70ba0245beb963f11deed88c017380996977300765e84db99d594770de",
+          "valid": true,
+          "rows": 3,
+          "amount": 1029,
+          "reason": ""
+        },
+        "usage": "reported",
+        "costKnown": false,
+        "evidence": "controlled_rows",
+        "coverage": "artifact"
+      },
+      "trace": []
+    },
+    {
+      "id": "WB-T04",
+      "attempt": 1,
+      "outcome": {
+        "answer": "OK"
+      },
+      "passed": true,
+      "proof": {
+        "ref": "WB-3A61F2B46A7C2D0A",
+        "version": 2,
+        "dispatch": "cloud_acp",
+        "account": "24275f8d2c4b0bf1",
+        "simulated": true,
+        "trigger": "schedule",
+        "assisted": false,
+        "remote": "a96d340c34",
+        "turns": [
+          {
+            "round": 1,
+            "stop": "end_turn",
+            "ms": 10,
+            "tokens": 42,
+            "tools": []
+          }
+        ],
+        "session": "task",
+        "nativeTrace": false,
+        "observedModel": "unknown",
+        "elapsed": 51,
+        "waitMs": 10,
+        "submittedAt": 1798341284673,
+        "usage": "reported",
+        "costKnown": false,
+        "evidence": "answer",
+        "coverage": "answer"
+      },
+      "trace": []
+    }
+  ]
+}

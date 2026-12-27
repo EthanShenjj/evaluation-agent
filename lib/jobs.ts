@@ -1,9 +1,19 @@
+import {
+  desktopStep,
+  ensureIdle,
+  stopDesktop,
+  expireAttempts,
+  cleanAttempts,
+} from "./workbuddy/attempts";
+import { checkSpec } from "./workbuddy/access";
+import { ensureDevice } from "./workbuddy/devices";
 import { setTimeout as wait } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { PoolClient } from "pg";
 import { recordNotice, protectHook } from "./notifications";
 import { notificationSchema } from "./planning";
+import { minimizeRecord } from "./trajectory-evidence";
 import { evaluationSchema, prepare, type Evaluation } from "./evaluation";
 import {
   maxConcurrency,
@@ -39,7 +49,7 @@ const publicJob = ({ id, state, info, message }: Row): Job => ({
 export async function jobs(p: Project, id?: string | null) {
   const { rows } = await storage().db.query<Row>(
     `SELECT id,state,info,message FROM ek_jobs WHERE space=$1
-     AND (state NOT IN ('completed','cancelled') OR id=$2 OR seq IN
+     AND (state NOT IN ('completed','cancelled') OR info->'desktop'->>'state'='uncertain' OR id=$2 OR seq IN
         (SELECT seq FROM ek_jobs WHERE space=$1 AND state IN ('completed','cancelled') ORDER BY seq DESC LIMIT 10))
      ORDER BY seq DESC`,
     [p.id, id ?? null],
@@ -58,6 +68,8 @@ export function jobTemplate(
 ): JobInfo {
   return {
     name: plan.name,
+    ...(plan.automation ? { automation: plan.automation } : {}),
+    ...(plan.desktop ? { desktop: { state: "queued" as const } } : {}),
     created: Date.now(),
     dataset: plan.dataset.name + " v" + (plan.dataset.version ?? 1),
     mode: plan.mode,
@@ -72,20 +84,45 @@ export function jobTemplate(
     })),
   };
 }
+export async function enqueueJob(
+  db: PoolClient | ReturnType<typeof storage>["db"],
+  space: string,
+  data: Evaluation,
+  info: JobInfo,
+  hook: Buffer | null = null,
+) {
+  const id = randomUUID();
+  await db.query(
+    "INSERT INTO ek_jobs(space,id,state,request,info,hook) VALUES($1,$2,'queued',$3,$4,$5)",
+    [space, id, data, info, hook],
+  );
+  return publicJob({ id, state: "queued", info });
+}
 export async function jobCommand(p: Project, body: unknown) {
   const a = command.parse(body);
   if (a.type === "enqueue") {
-    const plan = await prepare(p, a.data);
-    const id = randomUUID();
+    const plan = await prepare(p, a.data, undefined, "manual");
+    if (a.data.type === "run" && a.data.data.records) {
+      const cases = new Map(plan.dataset.cases.map((c) => [c.id, c.trajectory]));
+      if (a.data.data.mode === "import")
+        a.data.data.records = a.data.data.records.map((r) =>
+          minimizeRecord(r, cases.get(r.caseId)),
+        );
+      else delete a.data.data.records;
+    }
     const info: JobInfo = { ...jobTemplate(plan, a.concurrency), policy: a.policy };
     if (a.policy?.judge != null && !plan.rubric) throw Error("请先选择 LLM Judge 评分标准");
     const hook =
       a.webhook && a.policy && a.policy.mode !== "off" ? protectHook(p, a.webhook).secret : null;
-    await storage().db.query(
-      "INSERT INTO ek_jobs(space,id,state,request,info,hook) VALUES($1,$2,'queued',$3,$4,$5)",
-      [p.id, id, a.data, info, hook],
-    );
-    return { job: publicJob({ id, state: "queued", info }) };
+    if (plan.desktop) {
+      if (plan.desktop.dispatch !== "cloud_acp") await ensureDevice(p, plan.desktop.id);
+      return transaction(async (db) => {
+        await ensureIdle(db, p);
+        if (plan.automation) await checkSpec(db, p, plan.automation, true);
+        return { job: await enqueueJob(db, p.id, a.data, info, hook) };
+      });
+    }
+    return { job: await enqueueJob(storage().db, p.id, a.data, info, hook) };
   }
   return transaction(async (db) => {
     const {
@@ -97,13 +134,22 @@ export async function jobCommand(p: Project, body: unknown) {
     if (!row) throw Error("任务不存在");
     const current = row.state;
     let next: JobState;
-    if (a.action === "pause" && (current === "running" || current === "queued"))
+    if (a.action === "resume" && row.info.desktop?.state === "uncertain")
+      throw Error("请先核对 WorkBuddy 执行状态");
+    if (a.action === "pause" && current === "waiting_external") next = "paused";
+    else if (a.action === "pause" && (current === "running" || current === "queued"))
       next = current === "queued" ? "paused" : "pausing";
     else if (a.action === "resume" && (current === "paused" || current === "failed"))
-      next = "queued";
+      // An existing lease remains valid. Do not open a gap in which a late finish is refused.
+      next =
+        current === "paused" &&
+        row.info.desktop &&
+        ["awaiting_claim", "executing", "needs_input"].includes(row.info.desktop.state)
+          ? "waiting_external"
+          : "queued";
     else if (
       a.action === "cancel" &&
-      ["running", "pausing", "queued", "paused", "failed"].includes(current)
+      ["waiting_external", "running", "pausing", "queued", "paused", "failed"].includes(current)
     )
       next = current === "running" || current === "pausing" ? "cancelling" : "cancelled";
     else throw Error("任务状态已变化，请刷新进度");
@@ -113,6 +159,7 @@ export async function jobCommand(p: Project, body: unknown) {
       next,
     ]);
     if (next === "cancelled") {
+      if (row.info.desktop) row.info.desktop = await stopDesktop(db, p, row.id);
       await recordNotice(db, p.id, a.id, next, row.info);
       await discard(db, p.id, a.id);
     }
@@ -131,6 +178,15 @@ async function claim(p: Project, owner: string) {
     for (const row of stale.rows) {
       const saved = row.info.versions.every((v) => v.reportId);
       const state = saved ? "completed" : row.state === "cancelling" ? "cancelled" : "paused";
+      if (row.info.desktop && state === "cancelled")
+        row.info.desktop = await stopDesktop(db, p, row.id);
+      if (row.info.desktop && state === "completed") {
+        row.info.desktop = { state: "done" };
+        await db.query(
+          "UPDATE ek_jobs SET info=jsonb_set(info,'{desktop}',$3::jsonb) WHERE space=$1 AND id=$2",
+          [p.id, row.id, row.info.desktop],
+        );
+      }
       await recordNotice(db, p.id, row.id, state, row.info);
       if (state !== "paused") await discard(db, p.id, row.id);
       await db.query("UPDATE ek_jobs SET state=$3,owner=NULL,message=$4 WHERE space=$1 AND id=$2", [
@@ -160,7 +216,13 @@ async function processJob(
   signal: AbortSignal,
 ) {
   const key = [p.id, row.id, owner];
-  const plan = await prepare(p, row.request);
+  const plan = await prepare(
+    p,
+    row.request,
+    undefined,
+    row.info.desktop ? "worker" : "other",
+    row.info.automation,
+  );
   const { info } = row;
   let stop = false,
     cursor = 0;
@@ -209,9 +271,28 @@ async function processJob(
         return;
       // Keep simulated progress observable, without delaying real or imported attempts.
       if (plan.mode === "demo") await wait(85, undefined, { signal });
-      const trial = await lane.attempt(i, signal, async () => {
-        await update({ stage: "评审" });
-      });
+      const frozen = plan.desktop
+        ? await desktopStep(
+            p,
+            row.id,
+            owner,
+            pos,
+            plan.desktop.id,
+            plan.dataset.cases[Math.floor(i / plan.k)],
+            (i % plan.k) + 1,
+            plan.agents[v].prompt,
+            plan.automation,
+          )
+        : undefined;
+      if (plan.desktop && !frozen) return;
+      const trial = await lane.attempt(
+        i,
+        signal,
+        async () => {
+          await update({ stage: "评审" });
+        },
+        frozen,
+      );
       await transaction(async (db) => {
         await update(
           {
@@ -231,6 +312,11 @@ async function processJob(
     const report = lane.report(randomUUID(), row.id);
     await transaction(async (db) => {
       await writeRun(db, p.id, report, plan.state);
+      // Bind the immutable report to its issue verification at the same commit as queue progress.
+      await db.query(
+        "UPDATE ek_issue_verifications SET report_id=$3 WHERE space=$1 AND job_id=$2 AND report_id IS NULL",
+        [p.id, row.id, report.id],
+      );
       await update({ stage: "已保存", reportId: report.id }, false, db);
       await db.query("DELETE FROM ek_job_steps WHERE space=$1 AND job_id=$2 AND version=$3", [
         p.id,
@@ -272,6 +358,13 @@ async function settle(p: Project, id: string, owner: string, failed: boolean) {
         : failed
           ? "failed"
           : "paused";
+    if (row.info.desktop && (complete || state === "cancelled")) {
+      row.info.desktop = complete ? { state: "done" } : await stopDesktop(db, p, id);
+      await db.query(
+        "UPDATE ek_jobs SET info=jsonb_set(info,'{desktop}',$3::jsonb) WHERE space=$1 AND id=$2",
+        [p.id, id, row.info.desktop],
+      );
+    }
     const message =
       failed && state === "failed"
         ? "后台执行中断。请检查连接、凭据与本地存储，核对未保存的请求后恢复。"
@@ -330,9 +423,23 @@ export function startWorker() {
   if (runtime.evalkitWorker) return;
   runtime.evalkitWorker = true;
   for (const name of ["demo", "local"] as const) {
+    let nextExpiry = 0,
+      nextCleanup = 0;
     async function tick() {
       let delay = 500;
       try {
+        if (name === "local" && Date.now() >= nextExpiry) {
+          nextExpiry = Date.now() + 10000;
+          try {
+            await expireAttempts(project(name));
+            if (Date.now() >= nextCleanup) {
+              nextCleanup = Date.now() + 900000;
+              await cleanAttempts(project(name));
+            }
+          } catch {
+            console.error("WorkBuddy 队列维护失败，请检查本机存储并运行 npm run storage:up");
+          }
+        }
         await drain(project(name));
       } catch {
         delay = 10000;

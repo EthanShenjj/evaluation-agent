@@ -1,0 +1,52 @@
+{
+  "source": "synthetic",
+  "grant": {
+    "access_token": "fixture-access",
+    "token_type": "Bearer",
+    "expires_in": 3600,
+    "refresh_token": "fixture-refresh",
+    "scope": "user.task.invokable user.task.readable",
+    "open_id": "fixture-user"
+  },
+  "refresh": {
+    "access_token": "fixture-replacement",
+    "expires_in": 3600,
+    "token_type": "Bearer"
+  },
+  "denied": {
+    "error": "access_denied"
+  },
+  "local": {
+    "code": 0,
+    "data": {
+      "message_id": "msg-1"
+    }
+  },
+  "creating": {
+    "task_id": "2076261663968759808",
+    "status": "CREATING"
+  },
+  "idle": {
+    "task_id": "2076261663968759808",
+    "status": "idle",
+    "link": "https://acp.workbuddy.cn/acp",
+    "token": "fixture-ticket"
+  },
+  "artifacts": {
+    "code": 0,
+    "data": {
+      "sessionId": "2076261663968759808",
+      "artifacts": []
+    }
+  },
+  "end": {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "stopReason": "end_turn",
+      "usage": {
+        "totalTokens": 42
+      }
+    }
+  }
+}

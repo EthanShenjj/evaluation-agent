@@ -12,6 +12,7 @@ import {
 import { type Dataset, type Case, needsJudge } from "../lib/engine";
 import { mergeCases } from "../lib/case-fields";
 import { Modal, Empty, download, SearchBox, saveExcel } from "./shared";
+import { useSources, Origin } from "./issues";
 import { CaseEditor } from "./case-editor";
 
 type Save = (cases: Case[], newName?: string) => Promise<void>;
@@ -37,6 +38,9 @@ function ImportDialog({
     [error, setError] = useState("");
   const existing = mode === "new" ? [] : dataset.cases;
   const conflicts = file.filter((c) => existing.some((e) => e.id === c.id));
+  const dropped = conflicts.filter(
+    (c) => !c.trajectory && existing.some((e) => e.id === c.id && e.trajectory),
+  );
   const count = existing.length + file.length - conflicts.length;
   const blocked = (mode === "append" && !!conflicts.length) || count > 100;
   async function task(job: () => Promise<void>) {
@@ -83,8 +87,8 @@ function ImportDialog({
           </button>
         </div>
         <p>
-          请保留「评测用例」「预期结果」「工具规则」三张表及表头，按用例 ID 关联。仅支持 .xlsx，最大
-          4 MiB。
+          请保留「评测用例」「预期结果」「工具规则」三张表及表头。含轨迹约束时请保留「轨迹规则」表，按用例
+          ID 关联。仅支持 .xlsx，最大 4 MiB。
         </p>
         <label className="upload-zone">
           选择 Excel 文件
@@ -145,6 +149,12 @@ function ImportDialog({
                 {conflicts.map((c) => c.id).join("、")}
               </p>
             )}
+            {mode === "update" && dropped.length > 0 && (
+              <label className="row" key={dropped.map((c) => c.id).join(",")}>
+                <input type="checkbox" required />
+                确认清空以下用例的轨迹约束 · {dropped.map((c) => c.id).join("、")}
+              </label>
+            )}
             {count > 100 && <p className="error">合并后超出 100 条，请减少用例或另存新集。</p>}
             <details>
               <summary>预览用例</summary>
@@ -175,9 +185,13 @@ function ImportDialog({
 }
 
 export function Datasets({
+  space,
+  showIssue,
   datasets,
   submit,
 }: {
+  space: string;
+  showIssue: (id: string) => void;
   datasets: Dataset[];
   submit: (body: unknown) => Promise<void>;
 }) {
@@ -187,6 +201,7 @@ export function Datasets({
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const dataset = datasets.find((d) => d.id === selected) ?? datasets[0];
+  const sources = useSources(space, dataset?.id);
   if (!dataset) return <Empty text="请先新建评测集" />;
   const cases = dataset.cases;
   const rows = cases.filter((c) =>
@@ -310,12 +325,14 @@ export function Datasets({
                       >
                         {c.id}
                       </button>
+                      <Origin caseId={c.id} refs={sources.data} show={showIssue} />
                     </td>
                     <td>{c.input}</td>
                     <td>{Object.keys(c.expected).length || "—"}</td>
                     <td>
                       <div className="marks">
                         {!!Object.keys(c.expected).length && <span>字段</span>}
+                        {c.trajectory && <span>轨迹 · {c.trajectory.rules.length}</span>}
                         {!!(c.required.length + c.forbidden.length) && <span>工具</span>}
                         {(c.reference || needsJudge(c)) && (
                           <span>
@@ -360,6 +377,7 @@ export function Datasets({
       </section>
       {(dialog?.kind === "new" || dialog?.kind === "edit") && (
         <CaseEditor
+          space={space}
           cases={cases}
           item={dialog.kind === "edit" ? dialog.item : undefined}
           save={save}

@@ -1,4 +1,26 @@
-# EvalKit 技术说明 · v0.8
+# EvalKit 技术说明 · v1.3
+
+## 轨迹评测
+
+[规则与记录契约](../lib/trajectory.ts)使用版本 1。离线 [HTTP 与导入适配](../lib/trajectory-evidence.ts)只读取调用声明的结构化字段，在线适配只读取同一修订的工具 Span。离线入队与保存前做幂等裁剪，Judge 仍使用原字段白名单。管理接口 `POST /api/evals?space=local` 的 `previewTrajectory` 接收 `trajectory` 及一份 `record`，也可传 `runId` 和从 0 计的 `index`。只返回比较结果、调用引用与字段类型。
+
+[匹配器](../lib/trajectory-match.ts)按工具分组。每层保留到达某次调用的最强可行前缀，每段只依赖相邻调用。对大候选集按首个等式分桶，同型异值明确排除，类型不同和缺失继续参与。每条规则预算 16,000 次跨步比较，保留确定违规。调用次数按上下界计算。离线列表只读轻量索引，逐条证据随对象归档。规则、绑定和算法写入实验口径，问题关联和发布复验均核对。
+
+在线消费沿用原任务租约，采集请求内不计算轨迹。判定与 `q_facts` 在同一事务发布，重评期间旧结论不进入当前轨迹统计。后台空队列逐步降低轮询频率，最长 5 秒再查询一次，取到工作后恢复快速消费。维护任务仍保留原周期。详见[操作指南](./trajectory-evaluation.md)。
+
+## 在线质量评测
+
+[采集写入](../lib/trace-store.ts)在 Trace 同一事务保存首次接收时间、首次终态时间和修订。心跳及重复数据不会触发重评。[后台消费者](../lib/quality-worker.ts)用限时租约、源修订校验与 PostgreSQL 行锁处理补报，按初次接收时刻匹配不可变策略版，写入当前判定、历史证据与需重算的小时窗口。[在线统计](../lib/quality-stats.ts)共享过滤和分母定义。服务启动通过 [instrumentation.ts](../instrumentation.ts) 注册各任务，构建期间不执行。
+
+模型使用独立的[在线评审协议与预算账本](../lib/quality-judge.ts)。只向已授权的对话连接送审配置的文本字段。未知发送保留占额。反馈由[专用写入端](../app/api/v1/feedback/route.ts)鉴权并精确关联。告警按[窗口规则](../lib/quality-alerts.ts)计算，投递状态独立于离线任务。管理端经 [quality-store](../lib/quality-store.ts) 连接本机同源 API，查询以 quality 前缀区分。参见[操作指南](./online-evaluation.md)。
+
+## 线上问题转评测
+
+[问题命令](../lib/issues.ts)复用本机同源 API。GET 视图为 `issues`、`issue`、`issueSources`、`issueVerification` 和 `issueCoverage`。POST 使用 `previewIssueCase`、`saveIssueDraft`、`commitIssueCase`、`runIssueVerification`、`retryIssueEvidence`、`resolveIssue`、`ignoreIssue` 与 `reopenIssue`。采集接口不提供这些动作。
+
+同一项目的写操作在数据库事务内校验请求 ID 和内容、问题修订、来源摘要和目标版本。评测集写入与来源登记同时提交。手工与导入升版复用 `writeDataset`，仅从相邻版本复制经过内容比对的来源指针。正式验证调用现有 `prepare` 与 `enqueueJob`。队列保存报告时在同一事务绑定验证记录。后台[判定进程](../lib/issue-verifications.ts)用行锁及 60 秒租约领取已结束任务，检查归档和原始评分，读取异常按 5、30、120 秒重试。结案再次核实本轮最新候选和完整报告。详见[设计与接口](./v1.1-trace-to-eval-plan.md)。
+
+[Agent 实时运行监控](./tracing.md) 支持 LangGraph、OpenAI Agents SDK、Dify 和自研 Python。升级后执行 `npm run storage:up` 增量创建采集密钥、链路和 Dify 连接表。原有评测接口与运行监控独立。
 
 ## 运行
 
@@ -46,6 +68,10 @@ flowchart LR
 | 文件 | 职责 |
 | --- | --- |
 | app/page.tsx、shared.tsx | 工作区状态、页面导航、资产与公共组件 |
+| app/monitor.tsx、trace-setup.tsx、dify-setup.tsx | 运行列表、状态更新、瀑布图和平台配置 |
+| lib/ingest.ts、otlp.ts、trace-store.ts、traces.ts | 采集鉴权、OTLP 转换、分批合并、心跳和状态汇总 |
+| lib/dify.ts | 工作流日志同步、事件流订阅与项目连接管理 |
+| sdk/python/evalkit | 自研 Python 埋点、框架回调、流式事件和后台上报 |
 | app/dashboard.tsx | 浏览器本地自然日划分、加权聚合、趋势与环图 |
 | app/datasets.tsx、case-editor.tsx | 选集、搜索、用例增删改、冲突预览、导入导出 |
 | lib/case-fields.ts | 可视化输入与 Excel 共享的类型转换、构造及合并逻辑 |
@@ -109,6 +135,25 @@ flowchart LR
 | live | Agent 版本绑定的连接和系统提示词 | 规则，可加 Judge |
 
 每次 Agent 或 Judge 请求超时 60 秒，响应上限 512 KiB，要求 HTTP 200 JSON，不自动重试或跟随重定向。接口错误保存在对应尝试，其他用例继续。
+
+## 发布门禁接口
+
+在本机同源的 `/api/evals?space=local` 上增加以下查询和命令。服务端只接收策略、引用和确认参数。任务、统计与放行资格由服务端生成。输入采用严格 Zod 校验，版本或请求冲突返回 409。质量阻断是业务结果，响应仍为 HTTP 200。流程及退出码见[CI 接入](./release-gates.md)。
+
+| 操作 | 约定 |
+| --- | --- |
+| GET gatePolicies、gatePolicy | 传 view。详情传 id，可选 version。返回草稿、修订号、当前生效配置和历史版本 |
+| POST saveGateDraft、publishGate、disableGate | 传 type。新草稿传 config，修改和启停传 id、revision。启用在同一事务递增版本并追加不可变配置 |
+| POST previewGate | 传 config、reportId，可选 baselineId、policyId。返回试算结果、来源提示、旧配置试算和固定为 false 的 canRelease |
+| POST runGate | 传 policyId、policyVersion、agentId、expectedVersion、requestId、confirmLive=true 和可选 previousId。返回 checkId、jobId、reused 及状态 |
+| GET gateChecks、gateCheck | 列表按入队顺序倒排，支持 policyId、outcome 和 before 游标，最多 30 条。详情传 id |
+| POST verifyGate | 传完整策略与目标版本，加 checkId 或 requestId。校验策略、任务、报告、判定和最新顺序，返回脱敏的 schemaVersion=1 摘要 |
+
+[正式检查](../lib/gate-checks.ts)先验证项目与目标，再按项目及请求 ID 串行处理重复请求，锁定策略后在同一事务插入任务与门禁记录。成功提交后才允许调度。相同请求重用原检查，改变目标必须使用新请求 ID。
+
+[判定进程](../lib/gate-worker.ts)领取已完成或已取消任务对应的待判定记录。两分钟租约与带领取标识的条件写入防止重复落库。暂停、中断由队列负责恢复。读取完整报告时复用现有归档还原，按报告批量读取检查项，核验连续索引、尝试次序、批次、来源、原始规则与 Judge 汇总。相对指标复用 measure。证据读取短暂异常时依次等待 5、30、120 秒，重读期间不发起模型请求。不可恢复的缺失或用尽重读次数后标记 INVALID。判定和通知互不依赖。
+
+复验通过一条 SQL 在同一快照核对策略版本、最新检查、任务引用和已保存结果，服务端按候选报告时间检查有效期。不重新执行评测或下载已归档轨迹。正式接入前由发布系统保证实际测试服务和部署使用同一制品。
 
 ## 标注校准接口
 
@@ -286,7 +331,7 @@ webhook 最多 2048 字符，支持 HTTPS 或本机回环 HTTP，不接受用户
 
 历史摘要与报告的可选 `batch` 含共享 id、零基 index、计划 size。最终响应 ids 按提交顺序排列，id 指向首份报告。单份运行及旧报告无需 batch。重试传 `{"type":"retry","id":"原报告ID"}`，服务端在当前项目读取原始报告，固定资产版本与评分配置，使用当前凭据。索引 i 对应用例 floor(i/k)，轮次为 i%k+1。只替换可重试项，重新 summarize，保存新的 `retry.of` 与从 0 开始的 `retry.indices`，原报告不变。导入重试沿用原始输出并重新判定规则和 Judge。没有可重试项时拒绝执行。
 
-对比使用轻量 ReportIndex，校验 dataset.id、k、mode、rubric.id 一致。基线为第一份。ExcelJS 由浏览器按需加载，按同一顺序写入三张工作表，冻结首行和首列，启用筛选。百分比为数值，成功率差为当前成功率减基线成功率。文本按静态字符串处理。未上报的真实成本、不可用的 Judge 分数等留空。
+对比使用轻量 ReportIndex，校验 dataset.id、k、mode、rubric.id 一致。基线为第一份。ExcelJS 由浏览器按需加载，写入三张基础工作表，具有轨迹判定时另附「轨迹评测」表，冻结首行和首列，启用筛选。百分比为数值，成功率差为当前成功率减基线成功率。文本按静态字符串处理。未上报的真实成本、不可用的 Judge 分数等留空。
 
 | 工作表 | 粒度与字段 |
 | --- | --- |
@@ -398,7 +443,7 @@ webhook 最多 2048 字符，支持 HTTPS 或本机回环 HTTP，不接受用户
 | 工具规则 | 用例 ID、规则、工具名称 | 每个工具一行，规则填必需或禁用 |
 | 填写说明 | 操作提示 | 不参与导入 |
 
-前三张表必须保留。子表引用未知 ID、重复字段或冲突工具、无效数值、公式、日期和超链接等非静态值会阻止提交。只导入可信来源的工作簿。可预览后仅追加、按 ID 更新或另存新集。更新时合并同 ID 整条替换，未列出的用例不删除，新增用例按工作簿顺序追加。整个集合最多 100 条。确认时仅发送规范化的用例数据，服务端再次使用 Zod 校验。工作簿不包含连接、API Key、评分器维度或实验轨迹。
+基础三张表必须保留。可选「轨迹规则」表按用例和规则 ID 读取有序分片，首条规则带版本和绑定。子表引用未知 ID、重复字段或冲突工具、无效数值、公式、日期和超链接等非静态值会阻止提交。只导入可信来源的工作簿。可预览后仅追加、按 ID 更新或另存新集。更新时合并同 ID 整条替换，未列出的用例不删除，新增用例按工作簿顺序追加。整个集合最多 100 条。确认时仅发送规范化的用例数据，服务端再次使用 Zod 校验。工作簿不包含连接、API Key、评分器维度或实验轨迹。
 
 ### 示例用例文件
 

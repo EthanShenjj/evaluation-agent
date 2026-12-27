@@ -1,4 +1,6 @@
 import "./style.css";
+import "./workbuddy.css";
+import "./trajectory.css";
 export const metadata = {
   title: "EvalKit · Agent 评测平台",
   description: "Agent 评测与 LLM Judge、轨迹分析和版本对比",

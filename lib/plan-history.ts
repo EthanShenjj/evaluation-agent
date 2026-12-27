@@ -33,6 +33,8 @@ export async function validateBaseline(
   const r = row?.summary;
   if (
     !r ||
+    !!r.workbuddy ||
+    r.source?.protocol === "workbuddy" ||
     r.dataset.id !== a.datasetId ||
     r.k !== a.k ||
     r.mode !== a.mode ||
@@ -85,7 +87,10 @@ export async function historyPage(
         mode: info.mode,
         k: r?.k,
         rubric: r?.rubric?.name,
-        condition: r && JSON.stringify([r.dataset.id, r.k, r.mode, r.rubric?.id]),
+        condition:
+          r && !r.workbuddy && r.source?.protocol !== "workbuddy"
+            ? JSON.stringify([r.dataset.id, r.k, r.mode, r.rubric?.id])
+            : undefined,
         results: summaries.map(point),
         comparison: info.comparison,
         baseline: info.baseline,

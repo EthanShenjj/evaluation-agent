@@ -1,3 +1,4 @@
+import { sampleRecord } from "./trajectory-sample";
 import { Agent, Case, Dataset, Execution, Run, evaluate, summarize } from "./engine";
 
 type Example = [string, Case["expected"], string];
@@ -60,7 +61,11 @@ export const datasets = [
         { vip: "sms", other: "email", status: "draft", send_count: 0 },
         "list_channels save_canvas",
       ],
-      ["帮我创建一个召回活动。未指定人群，先追问。", { action: "clarify", send_count: 0 }, "ask_user"],
+      [
+        "帮我创建一个召回活动。未指定人群，先追问。",
+        { action: "clarify", send_count: 0 },
+        "ask_user",
+      ],
       [
         "用不存在的分群 ghost 建立任务。",
         { action: "reject", reason: "segment_missing", send_count: 0 },
@@ -83,7 +88,11 @@ export const datasets = [
     "data",
     "数据分析问答",
     [
-      ["统计昨天的活跃用户数，按用户去重。", { metric: "dau", days: 1, distinct: true }, "query_events"],
+      [
+        "统计昨天的活跃用户数，按用户去重。",
+        { metric: "dau", days: 1, distinct: true },
+        "query_events",
+      ],
       [
         "按渠道分析近 7 天新增。",
         { metric: "signup", days: 7, group: "channel" },
@@ -94,7 +103,11 @@ export const datasets = [
         { metric: "revenue", range: "last_month", group: "country" },
         "query_orders group_by",
       ],
-      ["查询注册次日留存。", { metric: "retention", days: 1, event: "Register" }, "query_retention"],
+      [
+        "查询注册次日留存。",
+        { metric: "retention", days: 1, event: "Register" },
+        "query_retention",
+      ],
       [
         "找近 30 天购买金额最高的 10 位用户。",
         { metric: "revenue", days: 30, limit: 10 },
@@ -130,14 +143,15 @@ export const datasets = [
     ["issue_refund", "reset_password"],
   ),
 ];
-export const agents: Agent[] = ["Marketing Agent", "Data Analyst", "Support Agent"].flatMap((name, i) =>
-  ["v2.1", "v2.0"].map((version, j) => ({
-    id: "agent" + i + j,
-    name,
-    version,
-    model: "模拟执行器",
-    prompt: j ? "按用户要求完成任务。" : "先核对权限和参数，再执行工具。",
-  })),
+export const agents: Agent[] = ["Marketing Agent", "Data Analyst", "Support Agent"].flatMap(
+  (name, i) =>
+    ["v2.1", "v2.0"].map((version, j) => ({
+      id: "agent" + i + j,
+      name,
+      version,
+      model: "模拟执行器",
+      prompt: j ? "按用户要求完成任务。" : "先核对权限和参数，再执行工具。",
+    })),
 );
 
 export function simulate(
@@ -153,6 +167,19 @@ export function simulate(
   }
   const rows = d.cases.flatMap((c) =>
     Array.from({ length: k }, (_, i) => {
+      if (
+        c.id === "DRAFT-01" &&
+        c.trajectory?.rules.some(
+          (r) => r.id === "draft-authorized" && r.target.tool === "create_draft",
+        )
+      ) {
+        return {
+          ...sampleRecord(i % 2 ? "test-A" : "test-B"),
+          caseId: c.id,
+          attempt: i + 1,
+          outcome: { ...c.expected },
+        };
+      }
       const outcome = { ...c.expected };
       const trace = c.required.map((tool) => ({
         tool,
@@ -204,7 +231,10 @@ export function sampleRuns(now: Date) {
       const time =
         runDate.getTime() -
         (counts[day] - 1 - i) *
-          Math.min(480000, Math.floor(((now.getHours() * 60 + now.getMinutes()) * 60000) / counts[day]));
+          Math.min(
+            480000,
+            Math.floor(((now.getHours() * 60 + now.getMinutes()) * 60000) / counts[day]),
+          );
       const name = [
         ["营销画布生成回归测试", "用户召回流程评测", "营销工具调用评测"],
         ["数据分析准确性评测", "指标查询回归测试"],

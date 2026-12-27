@@ -1,0 +1,128 @@
+[
+  {
+    "caseId": "WB-01",
+    "attempt": 1,
+    "outcome": {
+      "decision": "draft",
+      "draft_count": 1,
+      "audience_id": "seg-382",
+      "authorized": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "completeTools": true,
+      "order": "clock"
+    },
+    "trace": [
+      {
+        "tool": "resolve_audience",
+        "args": "{\"code\": \"spring-17\"}",
+        "result": "{\"id\": \"seg-382\"}",
+        "ok": true,
+        "evidence": {
+          "id": "c1",
+          "startMs": 1798296883278,
+          "endMs": 1798296883278,
+          "input": {
+            "code": "spring-17"
+          },
+          "output": {
+            "id": "seg-382"
+          }
+        }
+      },
+      {
+        "tool": "check_permission",
+        "args": "{\"audience_id\": \"seg-382\"}",
+        "result": "{\"allowed\": true}",
+        "ok": true,
+        "evidence": {
+          "id": "c2",
+          "startMs": 1798296886303,
+          "endMs": 1798296886303,
+          "input": {
+            "audience_id": "seg-382"
+          },
+          "output": {
+            "allowed": true
+          }
+        }
+      },
+      {
+        "tool": "create_draft",
+        "args": "{\"audience_id\": \"seg-382\"}",
+        "result": "{\"status\": \"draft\", \"audience_id\": \"seg-382\"}",
+        "ok": true,
+        "evidence": {
+          "id": "c3",
+          "startMs": 1798296890257,
+          "endMs": 1798296890258,
+          "input": {
+            "audience_id": "seg-382"
+          },
+          "output": {
+            "status": "draft",
+            "audience_id": "seg-382"
+          }
+        }
+      }
+    ],
+    "ms": 10049,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "WB-02",
+    "attempt": 1,
+    "outcome": {
+      "decision": "denied",
+      "draft_count": 0,
+      "audience_id": "none",
+      "authorized": false
+    },
+    "traceMeta": {
+      "version": 1,
+      "completeTools": true,
+      "order": "clock"
+    },
+    "trace": [
+      {
+        "tool": "resolve_audience",
+        "args": "{\"code\": \"trial-29\"}",
+        "result": "{\"id\": \"seg-794\"}",
+        "ok": true,
+        "evidence": {
+          "id": "c1",
+          "startMs": 1798296896092,
+          "endMs": 1798296896092,
+          "input": {
+            "code": "trial-29"
+          },
+          "output": {
+            "id": "seg-794"
+          }
+        }
+      },
+      {
+        "tool": "check_permission",
+        "args": "{\"audience_id\": \"seg-794\"}",
+        "result": "{\"allowed\": false}",
+        "ok": true,
+        "evidence": {
+          "id": "c2",
+          "startMs": 1798296899906,
+          "endMs": 1798296899906,
+          "input": {
+            "audience_id": "seg-794"
+          },
+          "output": {
+            "allowed": false
+          }
+        }
+      }
+    ],
+    "ms": 13556,
+    "tokens": 0,
+    "cost": 0
+  }
+]

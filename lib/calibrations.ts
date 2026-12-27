@@ -209,7 +209,7 @@ export async function calibrationItem(p: Project, taskId: string, idx: number): 
     return {
       task: { id: caseId, input, expected, operators, reference, required, forbidden },
       outcome: trial.outcome,
-      trace: trial.trace,
+      trace: trial.trace.map(({ tool, args, result, ok }) => ({ tool, args, result, ok })),
       ...(t.state === "labeling" ? {} : { details: trial.judge?.details }),
     };
   });

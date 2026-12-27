@@ -18,8 +18,8 @@ with sync_playwright() as p:
     def select(name,value):
         page.get_by_label(name,exact=True).select_option(value)
     page.goto(url)
-    page.wait_for_load_state("networkidle")
-    expect(page.get_by_text('评测趋势')).to_be_visible()
+    # The app polls background work. Wait for the actual dashboard, not network silence.
+    expect(page.get_by_text('评测趋势')).to_be_visible(timeout=15000)
     select('时间范围','14')
     select('趋势指标','tools')
     button('新建实验')
@@ -62,8 +62,7 @@ with sync_playwright() as p:
     button('保存复核')
     expect(page.get_by_text('认可',exact=True)).to_be_visible()
     page.reload()
-    page.wait_for_load_state("networkidle")
-    button('导入'+suffix)
+    page.get_by_role("button", name='导入'+suffix, exact=True).first.click(timeout=15000)
     expect(page.get_by_text('认可',exact=True)).to_be_visible()
     with page.expect_download() as exported:
         button('导出报告')

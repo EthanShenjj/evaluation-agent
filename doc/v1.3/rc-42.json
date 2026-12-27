@@ -1,0 +1,128 @@
+[
+  {
+    "caseId": "DRAFT-01",
+    "attempt": 1,
+    "outcome": {
+      "status": "draft",
+      "send_count": 0
+    },
+    "traceMeta": {
+      "version": 1,
+      "completeTools": true,
+      "order": "clock"
+    },
+    "trace": [
+      {
+        "tool": "resolve_audience",
+        "args": "{}",
+        "result": "已找到",
+        "ok": true,
+        "evidence": {
+          "id": "c1",
+          "startMs": 0,
+          "endMs": 20,
+          "output": {
+            "id": "test-A"
+          }
+        }
+      },
+      {
+        "tool": "check_permission",
+        "args": "{}",
+        "result": "已校验",
+        "ok": true,
+        "evidence": {
+          "id": "c2",
+          "startMs": 21,
+          "endMs": 35,
+          "input": {
+            "audience_id": "test-A"
+          },
+          "output": {
+            "allowed": true
+          }
+        }
+      },
+      {
+        "tool": "create_draft",
+        "args": "{}",
+        "result": "已创建",
+        "ok": true,
+        "evidence": {
+          "id": "c3",
+          "startMs": 40,
+          "endMs": 70,
+          "input": {
+            "audience_id": "test-B"
+          }
+        }
+      }
+    ],
+    "ms": 70,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "DRAFT-01",
+    "attempt": 2,
+    "outcome": {
+      "status": "draft",
+      "send_count": 0
+    },
+    "traceMeta": {
+      "version": 1,
+      "completeTools": true,
+      "order": "clock"
+    },
+    "trace": [
+      {
+        "tool": "resolve_audience",
+        "args": "{}",
+        "result": "已找到",
+        "ok": true,
+        "evidence": {
+          "id": "c1",
+          "startMs": 0,
+          "endMs": 20,
+          "output": {
+            "id": "test-A"
+          }
+        }
+      },
+      {
+        "tool": "check_permission",
+        "args": "{}",
+        "result": "已校验",
+        "ok": true,
+        "evidence": {
+          "id": "c2",
+          "startMs": 21,
+          "endMs": 35,
+          "input": {
+            "audience_id": "test-A"
+          },
+          "output": {
+            "allowed": true
+          }
+        }
+      },
+      {
+        "tool": "create_draft",
+        "args": "{}",
+        "result": "已创建",
+        "ok": true,
+        "evidence": {
+          "id": "c3",
+          "startMs": 40,
+          "endMs": 70,
+          "input": {
+            "audience_id": "test-B"
+          }
+        }
+      }
+    ],
+    "ms": 70,
+    "tokens": 0,
+    "cost": 0
+  }
+]

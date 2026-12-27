@@ -1,0 +1,4 @@
+{
+  "sensitive": ["clientSecret", "dbPassword", "sessionToken", "client_secret", "DBPassword", "service.apiKey", "access-token", "privateKey", "set-cookie", "Authorization"],
+  "ordinary": ["inputTokens", "outputTokens", "totalTokens", "token_count", "tokenUsage", "secretary"]
+}

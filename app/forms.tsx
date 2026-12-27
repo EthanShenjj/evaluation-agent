@@ -1,4 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { targetNames, type Health } from "../lib/workbuddy/official";
+import { request as inspect } from "./requests";
+import { useEffect, useState, type FormEvent } from "react";
 import { Download, Upload } from "lucide-react";
 import { needsJudge, type Dataset, type Workspace, type Run } from "../lib/engine";
 import { versionLimit, maxConcurrency } from "../lib/experiments";
@@ -107,12 +109,66 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
   const agentIds = [agentId, ...extras];
   const agents = agentIds.map((id) => work.agents.find((a) => a.id === id)!);
   const targets = agents.flatMap((a) => work.connections.filter((c) => c.id === a?.connectionId));
+  const desktop =
+    kind === "run" && mode === "live" && targets.some((c) => c.protocol === "workbuddy");
+  const official =
+    desktop && targets[0]?.protocol === "workbuddy" && targets[0].dispatch !== "claim"
+      ? targets[0]
+      : undefined;
+  const [status, showStatus] = useState<Health>();
+  const [turns, setTurns] = useState(config?.automation?.maxTurns ?? 8);
+  useEffect(() => {
+    let stale = false;
+    showStatus(undefined);
+    if (official)
+      inspect<Health>("local", "", { type: "workbuddyStatus", id: official.id })
+        .then((h) => {
+          if (!stale) showStatus(h);
+        })
+        .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [official?.id]);
   const batch = kind === "run" && agentIds.length > 1;
   const concurrency = Math.min(agents.length, limit);
   const total = dataset.cases.length * k * agentIds.length;
+  const unsupported =
+    official && status?.binding && kind === "run"
+      ? dataset.cases.filter((c) => {
+          const template =
+            c.taskEnvironment?.template ??
+            (c.required.includes("resolve_audience") && c.required.includes("check_permission")
+              ? "draft"
+              : "text");
+          if (official.dispatch === "desktop_openapi") return template === "native_xlsx";
+          return !status.binding?.capabilities.includes(
+            template === "native_xlsx" ? "native" : template === "text" ? "text" : "controlled",
+          );
+        })
+      : [];
+  const blocked =
+    official &&
+    status &&
+    (status.reason ||
+      (unsupported.length
+        ? "当前连接尚未验证这些用例 " + unsupported.map((c) => c.id).join("、")
+        : scheduled && !status.canSchedule
+          ? "此授权尚未开放定时执行"
+          : scheduled &&
+              status.binding?.capabilities.includes("timed_pilot") &&
+              (total > 4 || timing.frequency !== "once")
+            ? "试点限单次计划，每批最多 4 次"
+            : total > (status.remaining ?? 0)
+              ? "超过当日可用次数"
+              : total > 1 && !status.binding?.capabilities.includes("batch")
+                ? "此目标仅支持单次试点"
+                : undefined));
   const unavailable =
     kind === "run" &&
-    (!dataset.cases.length ||
+    (!!blocked ||
+      (desktop && ((scheduled && !official) || batch || total > 10)) ||
+      !dataset.cases.length ||
       (mode === "live" && targets.length !== agents.length) ||
       (dataset.cases.some(needsJudge) && (!rubric || mode === "demo")));
   function template(d: Dataset) {
@@ -122,6 +178,9 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
         attempt: i + 1,
         outcome: {},
         trace: [],
+        ...(c.trajectory
+          ? { traceMeta: { version: 1, order: "unknown", completeTools: false } }
+          : {}),
         ms: null,
         tokens: null,
         cost: null,
@@ -141,6 +200,16 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
               name: fields.name,
               ...(batch ? { agentIds } : { agentId }),
               datasetId,
+              ...(official
+                ? {
+                    automation: {
+                      dispatch: official.dispatch,
+                      external: fields.external === "on",
+                      maxTasks: total,
+                      maxTurns: turns,
+                    },
+                  }
+                : {}),
               k,
               mode,
               rubricId: mode !== "demo" && rubricId ? rubricId : undefined,
@@ -416,20 +485,87 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                   此评测集包含开放式用例或指定了及格线，请选择真实调用或导入并启用 Judge。
                 </div>
               )}
+              {official && (
+                <div className="wb wb-panel">
+                  <strong>
+                    {targetNames[official.dispatch]} · {total} 次尝试 · 串行
+                  </strong>
+                  {status?.binding && (
+                    <p>
+                      账号 {status.binding.account} · 今天还可发起 {status.remaining} 次{" "}
+                      {status.binding.simulated ? " · 隔离模拟" : ""}
+                    </p>
+                  )}
+                  {official.dispatch === "cloud_acp" ? (
+                    <>
+                      <label>
+                        每个任务最多执行回合数
+                        <input
+                          type="number"
+                          min={1}
+                          max={8}
+                          required
+                          value={turns}
+                          onChange={(e) => setTurns(Number(e.target.value))}
+                        />
+                      </label>
+                      <p>
+                        每批最多 {total} 个独立任务、{total * turns} 次评测回合，另有 {total}{" "}
+                        次初始化。订单汇总由平台写表，原生文件另验。
+                      </p>
+                    </>
+                  ) : (
+                    <p>
+                      仅向官方发送任务引用，绑定设备通过本机工具领取并交卷。助理内部请求数未知。
+                    </p>
+                  )}
+                  <p>只允许合成数据。可能消耗积分，授权不含正式发布。</p>
+                  {(blocked || batch || total > 10) && (
+                    <p className="error">{blocked || "仅支持单版本，每批最多 10 次"}</p>
+                  )}
+                  <label
+                    key={[official.id, datasetId, k, turns, scheduled, agentId, rubricId].join("/")}
+                  >
+                    <input required type="checkbox" name="external" />
+                    同意{scheduled ? "按计划每次" : "本次"}向 WorkBuddy 发送题面、Agent
+                    指令、合成材料和本次工具返回
+                  </label>
+                </div>
+              )}
+              {desktop && !official && (
+                <div className={scheduled || batch || total > 10 ? "error" : "notice"}>
+                  WorkBuddy · 本机领取 · 共 {total}{" "}
+                  次，每次需在新的桌面任务发送领取指令。仅支持手动单版本串行，每批最多 10
+                  次。只使用合成数据，工具只覆盖模拟操作或约定文件。客户端可能消耗积分，不能用于正式发布。
+                </div>
+              )}
               {online && !unavailable && (
                 <div className="notice live-notice">
                   <strong>
-                    预计最多 {(mode === "live" ? total : 0) + (rubric ? total : 0)}{" "}
-                    次请求，可能产生费用
+                    {official
+                      ? "官方自动执行，实际用量和费用以服务方为准" +
+                        (rubric ? "，另有最多 " + total + " 次 Judge 请求" : "")
+                      : desktop
+                        ? `需要手动发起 ${total} 次，客户端实际请求数和费用未知${rubric ? "，另有最多 " + total + " 次 Judge 请求" : ""}`
+                        : `预计最多 ${(mode === "live" ? total : 0) + (rubric ? total : 0)} 次请求，可能产生费用`}
                   </strong>
                   {mode === "live" &&
                     targets.map((target, i) => (
                       <p key={i}>
                         {agents[i].name} · {agents[i].version} · {target.model}（
-                        {new URL(target.url).host}）接收输入和提示词。
+                        {target.url
+                          ? new URL(target.url).host
+                          : official
+                            ? targetNames[official.dispatch]
+                            : "WorkBuddy 本机领取"}
+                        ）接收输入和提示词。
                         {target.protocol === "chat"
                           ? "对话模型不执行工具。"
-                          : "请确认服务运行在隔离环境。"}
+                          : target.protocol === "workbuddy"
+                            ? official
+                              ? "只提交当前尝试所需材料。"
+                              : "每条独立领取。"
+                            : "请确认服务运行在隔离环境。"}
                       </p>
                     ))}
                   {targets.some((c) => c.protocol === "chat") &&
@@ -442,11 +578,21 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                     )}
                   {judge && (
                     <p>
-                      Judge · {judge.model}（{new URL(judge.url).host}
-                      ）接收输入、预期、结果和轨迹。请先脱敏。
+                      Judge · {judge.model}（{judge.url ? new URL(judge.url).host : "连接不可用"}
+                      ）接收输入、预期、结果及工具文本。请先脱敏。新增的结构化轨迹证据仅在本机使用。
                     </p>
                   )}
                 </div>
+              )}
+              {dataset.cases.some((c) => c.trajectory) && (
+                <p className="notice">
+                  {dataset.cases.filter((c) => c.trajectory).length}{" "}
+                  条用例含轨迹约束。请提供工具步骤、结构化字段与可信顺序。
+                  {mode === "live" && targets.some((c) => c.protocol === "chat")
+                    ? "Chat 连接不能提供工具证据。"
+                    : ""}
+                  必过项缺证将不能放行。
+                </p>
               )}
               {mode === "demo" ? (
                 <p className="notice">
@@ -549,7 +695,7 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
             </div>
           )}
           {scheduled && <TimingFields value={timing} set={setTiming} />}
-          {scheduled && (
+          {scheduled && !desktop && (
             <BaselineFields
               agents={agents}
               plan={plan}

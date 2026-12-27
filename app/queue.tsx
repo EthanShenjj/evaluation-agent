@@ -1,9 +1,17 @@
 import { useEffect, useState } from "react";
 import { Pause, Play, Square, ListTodo, ArrowUpRight } from "lucide-react";
-import { finished, type Job, type JobAction, type JobState } from "../lib/experiments";
+import {
+  finished,
+  needsAttention,
+  type Job,
+  type JobAction,
+  type JobState,
+} from "../lib/experiments";
+import { DesktopTask } from "./workbuddy";
 import { Modal, stamp } from "./shared";
 
 export const states: Record<JobState, string> = {
+  waiting_external: "等待 WorkBuddy",
   queued: "排队中",
   running: "运行中",
   pausing: "正在暂停",
@@ -41,7 +49,7 @@ export function useJobFeed(space: string, focus?: string) {
       } catch {
         if (live) setError("进度更新中断，正在重新连接。请检查本机服务和存储。");
       }
-      if (live) timer = window.setTimeout(read, delay);
+      if (live) timer = window.setTimeout(read, document.hidden ? 10000 : delay);
     }
     void read();
     const wake = () => refresh((n) => n + 1);
@@ -93,7 +101,8 @@ function Task({
   const total = job.each * job.versions.length;
   const done = job.versions.reduce((n, v) => n + v.done, 0);
   const ids = job.versions.flatMap((v) => (v.reportId ? [v.reportId] : []));
-  const canPause = job.state === "running" || job.state === "queued";
+  const canPause =
+    job.state === "waiting_external" || job.state === "running" || job.state === "queued";
   const canResume = job.state === "paused" || job.state === "failed";
   const terminal = finished(job);
   return (
@@ -118,7 +127,7 @@ function Task({
               暂停评测
             </button>
           )}
-          {canResume && (
+          {canResume && job.desktop?.state !== "uncertain" && (
             <button disabled={busy} onClick={() => change("resume")}>
               <Play size={14} />
               恢复评测
@@ -134,6 +143,7 @@ function Task({
           {terminal && ids.length === 1 && <button onClick={() => open(ids[0])}>查看报告</button>}
         </div>
       </div>
+      {job.desktop && <DesktopTask key={job.desktop.ref} job={job} />}
       {!terminal && (
         <>
           <progress aria-label="总进度" max={total} value={done} />
@@ -190,6 +200,7 @@ function Task({
               停止「{job.name}
               」后无法恢复。已保存的版本报告会保留，未完成版本的临时结果将被清除。已发出的请求仍可能计费。
             </p>
+            {job.desktop && <p>仅停止平台收件和模拟写入。请在 WorkBuddy 检查并停止外部会话。</p>}
             <div className="actions">
               <button onClick={() => setConfirm(false)}>取消</button>
               <button className="primary" onClick={() => change("cancel")}>
@@ -204,8 +215,8 @@ function Task({
 }
 
 export function Queue({ jobs, history, ...actions }: Props) {
-  const active = jobs.filter((j) => !finished(j)).reverse();
-  const recent = jobs.filter(finished).slice(0, 10);
+  const active = jobs.filter(needsAttention).reverse();
+  const recent = jobs.filter((j) => !needsAttention(j)).slice(0, 10);
   if (!active.length && !history) return null;
   return (
     <section className="panel queue">

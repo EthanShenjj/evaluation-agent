@@ -64,6 +64,9 @@ export async function recordNotice(
   );
   let comparison: ComparisonResult | undefined;
   const added: string[] = [];
+  for (const { summary } of rows)
+    if (summary.workbuddy?.version === 2 && summary.workbuddy.unknown > 0)
+      added.push("WorkBuddy 有 " + summary.workbuddy.unknown + " 次结果无法判定");
   if (baseline) {
     const points = rows.map(({ summary }) => point(summary));
     const base =
@@ -98,7 +101,11 @@ export async function recordNotice(
     state === "failed"
       ? ["后台执行中断，请检查连接和存储。"]
       : state === "paused"
-        ? ["服务曾中断，请核对在途请求后恢复。"]
+        ? [
+            info.automation
+              ? info.desktop?.note || "请核对外部任务状态"
+              : "服务曾中断，请核对在途请求后恢复。",
+          ]
         : [...anomalies(policy, results), ...added];
   if (policy.mode === "alerts" && !alerts.length) return;
   const id = randomUUID(),
@@ -124,6 +131,9 @@ export async function recordNotice(
   );
 }
 
+export function sendProtectedNotice(p: Project, secret: Buffer, id: string, event: unknown) {
+  return post(unseal(p.dir, binding(p.id), secret), id, JSON.stringify(event));
+}
 function post(address: string, id: string, body: string) {
   const url = new URL(address);
   return new Promise<boolean>((resolve) => {

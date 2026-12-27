@@ -11,6 +11,7 @@ import {
   MessagesSquare,
 } from "lucide-react";
 import type { Connection, Rubric, Workspace } from "../lib/engine";
+import { DesktopConnection, OfficialConnection } from "./workbuddy";
 import { Modal } from "./shared";
 
 type Props = { work: Workspace; save: (body: unknown) => Promise<void>; go: (p: number) => void };
@@ -36,10 +37,12 @@ function KeyInput({ required = false }: { required?: boolean }) {
   );
 }
 function ConnectionEditor({
+  local,
   save,
   entry,
   close,
 }: {
+  local: boolean;
   save: Props["save"];
   entry?: Connection;
   close: () => void;
@@ -47,6 +50,7 @@ function ConnectionEditor({
   const [protocol, setProtocol] = useState("chat"),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const official = protocol === "cloud_acp" || protocol === "desktop_openapi";
   const [remove, setRemove] = useState(false);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -57,7 +61,13 @@ function ConnectionEditor({
       await save(
         entry
           ? { type: "credential", id: entry.id, apiKey: remove ? "" : apiKey }
-          : { type: "connection", apiKey, data },
+          : {
+              type: "connection",
+              apiKey,
+              data: official
+                ? { ...data, protocol: "workbuddy", dispatch: protocol, version: 2 }
+                : data,
+            },
       );
       close();
     } catch (e) {
@@ -103,33 +113,80 @@ function ConnectionEditor({
               >
                 <option value="chat">Chat Completions 兼容模型</option>
                 <option value="http">HTTP Agent 服务</option>
+                {local && (
+                  <>
+                    <option value="workbuddy">WorkBuddy 桌面端</option>
+                    <option value="cloud_acp">WorkBuddy 官方 OpenAPI · 云端任务</option>
+                    <option value="desktop_openapi">WorkBuddy 官方 OpenAPI · 本地助理</option>
+                  </>
+                )}
               </select>
             </label>
-            <label>
-              完整接口地址
-              <input
-                key={protocol}
-                type="url"
-                name="url"
-                defaultValue={
-                  protocol === "chat" ? "https://api.openai.com/v1/chat/completions" : ""
-                }
-                placeholder="https://example.com/agent/run"
-                required
-              />
-            </label>
-            <label>
-              模型 ID
-              <input name="model" maxLength={100} placeholder="填写服务接受的模型标识" required />
-            </label>
-            <p>
-              {protocol === "chat"
-                ? "可用于被测 Agent 或 LLM Judge。请填写完整的 POST 地址。"
-                : "仅用于被测 Agent。服务须返回 outcome 和 trace，请使用隔离的测试环境。"}
-            </p>
+            {protocol === "workbuddy" || official ? (
+              <>
+                {protocol !== "cloud_acp" && (
+                  <label>
+                    桌面端版本
+                    <input
+                      name="desktopVersion"
+                      placeholder="例如 5.13.1"
+                      maxLength={64}
+                      required
+                    />
+                  </label>
+                )}
+                <label>
+                  计划模型
+                  <input
+                    name="model"
+                    placeholder={official ? "实际模型无法核实时填未知" : "填写客户端当前选择的模型"}
+                    maxLength={100}
+                    required
+                  />
+                </label>
+                <p>
+                  {official
+                    ? "保存后通过官方应用授权。真实任务可能消耗积分，仅允许合成数据。" +
+                      (protocol === "desktop_openapi"
+                        ? "本地助理另需配对专用设备。"
+                        : "每次尝试使用独立云端任务。")
+                    : "通过本机 MCP 领取合成任务。版本与模型由你填写，实际路由未核实。保存后请完成本机配对。"}
+                </p>
+              </>
+            ) : (
+              <>
+                <label>
+                  完整接口地址
+                  <input
+                    key={protocol}
+                    type="url"
+                    name="url"
+                    defaultValue={
+                      protocol === "chat" ? "https://api.openai.com/v1/chat/completions" : ""
+                    }
+                    placeholder="https://example.com/agent/run"
+                    required
+                  />
+                </label>
+                <label>
+                  模型 ID
+                  <input
+                    name="model"
+                    maxLength={100}
+                    placeholder="填写服务接受的模型标识"
+                    required
+                  />
+                </label>
+                <p>
+                  {protocol === "chat"
+                    ? "可用于被测 Agent 或 LLM Judge。请填写完整的 POST 地址。"
+                    : "仅用于被测 Agent。服务须返回 outcome 和 trace，请使用隔离的测试环境。"}
+                </p>
+              </>
+            )}
           </>
         )}
-        {!remove ? (
+        {protocol === "workbuddy" || official ? null : !remove ? (
           <>
             <KeyInput required={!!entry} />
             <p>
@@ -157,11 +214,12 @@ function ConnectionEditor({
   );
 }
 export function Connections({
+  local,
   work,
   save,
   go,
   test,
-}: { test: (id: string) => Promise<unknown> } & Props) {
+}: { local: boolean; test: (id: string) => Promise<unknown> } & Props) {
   const [edit, setEdit] = useState<Connection | "new">(),
     [probing, setProbing] = useState(""),
     [result, setResult] = useState({ id: "", error: "" });
@@ -194,44 +252,52 @@ export function Connections({
             <p>对话模型可用于生成回答和评审。已有工具调用能力的 Agent 可通过 HTTP 接口接入。</p>
           </div>
         )}
-        {work.connections.map((c) => (
-          <div className="connection" key={c.id}>
-            <div className="between">
-              <div className="row">
-                {c.protocol === "chat" ? <MessagesSquare size={19} /> : <Server size={19} />}
-                <h3>{c.name}</h3>
-                <span className={c.hasKey ? "badge" : "muted"}>
-                  <KeyRound size={13} /> {c.hasKey ? "密钥已配置" : "无密钥"}
-                </span>
-              </div>
-              <div className="row">
-                {c.protocol === "chat" && (
-                  <button disabled={!!probing} onClick={() => probe(c)}>
-                    <PlugZap size={15} />
-                    {probing === c.id ? "测试中…" : "测试连接"}
+        {work.connections.map((c) =>
+          c.protocol === "workbuddy" ? (
+            c.dispatch === "claim" ? (
+              <DesktopConnection key={c.id} c={c} save={save} />
+            ) : (
+              <OfficialConnection key={c.id} c={c} save={save} />
+            )
+          ) : (
+            <div className="connection" key={c.id}>
+              <div className="between">
+                <div className="row">
+                  {c.protocol === "chat" ? <MessagesSquare size={19} /> : <Server size={19} />}
+                  <h3>{c.name}</h3>
+                  <span className={c.hasKey ? "badge" : "muted"}>
+                    <KeyRound size={13} /> {c.hasKey ? "密钥已配置" : "无密钥"}
+                  </span>
+                </div>
+                <div className="row">
+                  {c.protocol === "chat" && (
+                    <button disabled={!!probing} onClick={() => probe(c)}>
+                      <PlugZap size={15} />
+                      {probing === c.id ? "测试中…" : "测试连接"}
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      setEdit(c);
+                      setResult({ id: "", error: "" });
+                    }}
+                  >
+                    管理密钥
                   </button>
-                )}
-                <button
-                  onClick={() => {
-                    setEdit(c);
-                    setResult({ id: "", error: "" });
-                  }}
-                >
-                  管理密钥
-                </button>
+                </div>
               </div>
-            </div>
-            <p>
-              {c.protocol === "http" ? "HTTP Agent" : "Chat Completions"}　·　{c.model}
-            </p>
-            <code>{c.url}</code>
-            {result.id === c.id && (
-              <p role="status" className={result.error ? "bad" : "good"}>
-                {result.error || "连接成功，已收到模型回复"}
+              <p>
+                {c.protocol === "http" ? "HTTP Agent" : "Chat Completions"}　·　{c.model}
               </p>
-            )}
-          </div>
-        ))}
+              <code>{c.url}</code>
+              {result.id === c.id && (
+                <p role="status" className={result.error ? "bad" : "good"}>
+                  {result.error || "连接成功，已收到模型回复"}
+                </p>
+              )}
+            </div>
+          ),
+        )}
       </section>
       <section className="panel padded stack">
         <h2>使用连接</h2>
@@ -243,6 +309,7 @@ export function Connections({
       </section>
       {edit && (
         <ConnectionEditor
+          local={local}
           entry={edit === "new" ? undefined : edit}
           save={save}
           close={() => setEdit(undefined)}

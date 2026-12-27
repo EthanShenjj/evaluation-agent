@@ -2,6 +2,8 @@ import ExcelJS from "exceljs";
 import { comparisons, scalarTypes, allowedOps, type Case } from "./engine";
 import { buildCase, fieldsOf, parseField, type FieldRow } from "./case-fields";
 
+import { environment } from "./workbuddy/contracts";
+import { describeRule } from "./trajectory";
 const layout = [
   {
     name: "评测用例",
@@ -14,6 +16,12 @@ const layout = [
     widths: [22, 26, 16, 18, 54],
   },
   { name: "工具规则", headers: ["用例 ID", "规则", "工具名称"], widths: [22, 18, 38] },
+  {
+    name: "轨迹规则",
+    headers: ["用例 ID", "版本", "规则 ID", "摘要", "分片", "总片数", "配置 JSON"],
+    widths: [22, 10, 32, 52, 10, 10, 80],
+  },
+  { name: "任务环境", headers: ["用例 ID", "版本", "模板", "输入版本"], widths: [22, 10, 24, 18] },
 ];
 const template: Case[] = [
   {
@@ -45,18 +53,38 @@ export async function makeExcel(cases: Case[] = template) {
     sheet.addRow(headers);
     return sheet;
   });
-  const [main, fields, tools] = sheets;
+  const [main, fields, tools, trajectories, environments] = sheets;
   for (const c of cases) {
+    if (c.taskEnvironment)
+      environments.addRow([c.id, "1", c.taskEnvironment.template, c.taskEnvironment.variant ?? ""]);
     main.addRow([c.id, c.input, c.reference ?? "", String(c.judgeThreshold ?? "")]);
     for (const f of fieldsOf(c))
       fields.addRow([c.id, f.key, scalarTypes[f.type], comparisons[f.op], f.value]);
+    if (c.trajectory) {
+      const { rules, ...config } = c.trajectory;
+      for (const [idx, rule] of rules.entries()) {
+        const raw = JSON.stringify({ ...(idx === 0 ? config : {}), rule });
+        const parts = raw.match(/.{1,12000}/gu)!;
+        parts.forEach((part, i) =>
+          trajectories.addRow([
+            c.id,
+            "1",
+            rule.id,
+            describeRule(rule),
+            String(i + 1),
+            String(parts.length),
+            part,
+          ]),
+        );
+      }
+    }
     for (const t of c.required) tools.addRow([c.id, "必需", t]);
     for (const t of c.forbidden) tools.addRow([c.id, "禁用", t]);
   }
   const instructions = book.addWorksheet("填写说明");
   instructions.columns = [{ width: 23 }, { width: 88 }];
   instructions.addRows([
-    ["EvalKit · 用例模板", "按用例 ID 关联前三张表。保留表名、表头和列顺序，替换示例行。"],
+    ["EvalKit · 用例模板", "按用例 ID 关联数据表。保留表名、表头和列顺序，替换示例行。"],
     [
       "评测用例",
       "每条一行，ID 唯一。最多 100 条。用户输入必填。开放式用例填写参考标准，运行时启用 Judge。",
@@ -68,6 +96,11 @@ export async function makeExcel(cases: Case[] = template) {
     ],
     ["比较方式", "默认等于。文本可用包含，数字可比较大小。status 和 send_count 只允许等于。"],
     ["工具规则", "每个工具一行。必需表示至少成功调用一次，禁用表示不得出现。"],
+    [
+      "任务环境",
+      "WorkBuddy 专属列，版本填 1。模板可填 draft、text、orders 或 native_xlsx，后两者可指定输入版本 a 或 b。",
+    ],
+    ["轨迹规则", "可选表。由编辑器导出，按原顺序保留全部配置分片。请在应用中修改规则。"],
     ["导入", "仅使用静态值，不要使用公式。按 ID 更新将替换整条同名用例，其他 ID 不变。"],
   ]);
   for (const sheet of book.worksheets) {
@@ -116,7 +149,11 @@ function getKey<T extends Record<string, string>>(options: T, name: string) {
   if (!match) throw Error("无法识别的选项「" + name + "」");
   return match[0] as keyof T;
 }
-function eachSheet(book: ExcelJS.Workbook, index: number, fn: (values: string[], row: number) => void) {
+function eachSheet(
+  book: ExcelJS.Workbook,
+  index: number,
+  fn: (values: string[], row: number) => void,
+) {
   const { name, headers } = layout[index];
   const sheet = book.getWorksheet(name);
   if (!sheet) throw Error("缺少工作表「" + name + "」，请使用 Excel 模板");
@@ -134,7 +171,8 @@ function eachSheet(book: ExcelJS.Workbook, index: number, fn: (values: string[],
         cells[i - 1] = String(v);
       });
       if (n === 1) {
-        if (cells.some((s, i) => s.trim() !== headers[i])) throw Error("表头应为 " + headers.join("、"));
+        if (cells.some((s, i) => s.trim() !== headers[i]))
+          throw Error("表头应为 " + headers.join("、"));
         header = true;
         return;
       }
@@ -154,7 +192,10 @@ export async function parseExcel(buffer: ArrayBuffer): Promise<Case[]> {
   } catch {
     throw Error("无法读取工作簿，请使用未加密的 .xlsx 模板");
   }
-  const drafts = new Map<string, { row: number; data: Omit<Case, "expected">; fields: FieldRow[] }>();
+  const drafts = new Map<
+    string,
+    { row: number; data: Omit<Case, "expected">; fields: FieldRow[] }
+  >();
   eachSheet(book, 0, ([raw, input, ref, threshold], row) => {
     const id = raw.trim();
     if (!id) throw Error("用例 ID 不能为空");
@@ -198,6 +239,53 @@ export async function parseExcel(buffer: ArrayBuffer): Promise<Case[]> {
       throw Error("工具规则重复或冲突 · " + name);
     (rule.trim() === "必需" ? data.required : data.forbidden).push(name);
   });
+  if (book.getWorksheet(layout[4].name))
+    eachSheet(book, 4, ([id, version, template, variant]) => {
+      const { data } = linked(id);
+      if (data.taskEnvironment) throw Error("重复任务环境");
+      const env = environment.safeParse({
+        version: Number(version),
+        template,
+        ...(variant ? { variant } : {}),
+      });
+      if (!env.success) throw Error("无效的任务环境版本或模板");
+      data.taskEnvironment = env.data;
+    });
+  if (book.getWorksheet(layout[3].name)) {
+    const parts = new Map<
+      string,
+      { chunks: string[]; total: number; ruleId: string; id: string }
+    >();
+    eachSheet(book, 3, ([id, v, ruleId, , part, count, raw]) => {
+      linked(id);
+      const key = JSON.stringify([id, ruleId]);
+      const g = parts.get(key) ?? { chunks: [] as string[], total: Number(count), ruleId, id };
+      if (
+        v !== "1" ||
+        !raw ||
+        !ruleId ||
+        !Number.isInteger(g.total) ||
+        g.total !== Number(count) ||
+        Number(part) !== g.chunks.length + 1 ||
+        Number(part) > g.total
+      )
+        throw Error("轨迹规则版本或分片错误");
+      g.chunks.push(raw);
+      parts.set(key, g);
+    });
+    for (const { chunks, total, id, ruleId } of parts.values()) {
+      if (chunks.length !== total) throw Error("缺少轨迹配置分片");
+      const { data } = linked(id);
+      const { rule, ...config } = JSON.parse(chunks.join(""));
+      if (
+        rule?.id !== ruleId ||
+        (data.trajectory ? Object.keys(config).length : config.version !== 1)
+      )
+        throw Error("轨迹规则 ID 或配置错误");
+      if (!data.trajectory) data.trajectory = { ...config, rules: [] };
+      data.trajectory!.rules.push(rule);
+    }
+  }
   if (!drafts.size) throw Error("没有找到可导入的用例");
   return [...drafts.values()].map(({ data, fields, row }) => {
     try {

@@ -1,4 +1,26 @@
+import {
+  qualityActions,
+  qualityQuery,
+  qualityCommand,
+  QualityConflict,
+} from "../../../lib/quality-store";
+import { connection as officialConnection, disconnect } from "../../../lib/workbuddy/oauth";
+import { health } from "../../../lib/workbuddy/access";
+import { online } from "../../../lib/workbuddy/desktop";
+import { deviceAction } from "../../../lib/workbuddy/devices";
+import { reconcile } from "../../../lib/workbuddy/attempts";
+import { refSchema } from "../../../lib/workbuddy/contracts";
+import { previewTrajectory } from "../../../lib/trajectory-preview";
+import { issueCoverage } from "../../../lib/issue-coverage";
+import {
+  verificationCommand,
+  verificationActions,
+  verifications,
+} from "../../../lib/issue-verifications";
+import { issueQuery, issueCommand, issueActions, IssueConflict } from "../../../lib/issues";
 import { z } from "zod";
+import { checkCommand, checkQuery } from "../../../lib/gate-checks";
+import { GateConflict, gateActions, gateCommand, gateQuery } from "../../../lib/gates";
 import {
   calibrationQuery,
   calibrationCommand,
@@ -10,9 +32,19 @@ import { historyPage } from "../../../lib/plan-history";
 import { datasetById } from "../../../lib/storage";
 import { jobs, jobCommand } from "../../../lib/jobs";
 import { load, mutate, openProject } from "../../../lib/store";
+import { traceKey, traceQuery } from "../../../lib/trace-store";
+import { difyConnections, difyCommand } from "../../../lib/dify";
 
+import { AutoError } from "../../../lib/workbuddy/official";
 function failure(e: unknown) {
-  if (e instanceof CalibrationConflict) return { error: e.message, status: 409 };
+  if (e instanceof AutoError) return { error: e.message, status: 409 };
+  if (
+    e instanceof QualityConflict ||
+    e instanceof IssueConflict ||
+    e instanceof GateConflict ||
+    e instanceof CalibrationConflict
+  )
+    return { error: e.message, status: 409 };
   if (e instanceof z.ZodError) {
     const issue = e.issues[0],
       field = issue.path.join(".");
@@ -49,6 +81,22 @@ const forbidden = () => Response.json({ error: "仅接受本机同源请求" }, 
 export function GET(req: Request) {
   if (!local(req)) return forbidden();
   const p = new URL(req.url).searchParams;
+  if (p.get("view")?.startsWith("quality"))
+    return respond(async () => qualityQuery(await openProject(p.get("space")), p));
+  if (p.get("view") === "issueCoverage")
+    return respond(async () => issueCoverage(await openProject(p.get("space")), p.get("id")));
+  if (p.get("view") === "issueVerification")
+    return respond(async () => verifications(await openProject(p.get("space")), p.get("id")));
+  if (p.get("view")?.startsWith("issue"))
+    return respond(async () => issueQuery(await openProject(p.get("space")), p));
+  if (p.get("view") === "dify")
+    return respond(async () => difyConnections(await openProject(p.get("space"))));
+  if (p.get("view") === "traces" || p.get("view") === "traceKey")
+    return respond(async () => traceQuery((await openProject(p.get("space"))).id, p));
+  if (p.get("view") === "gateChecks" || p.get("view") === "gateCheck")
+    return respond(async () => checkQuery(await openProject(p.get("space")), p));
+  if (p.get("view")?.startsWith("gate"))
+    return respond(async () => gateQuery(await openProject(p.get("space")), p));
   if (p.get("view")?.startsWith("calibration"))
     return respond(async () => calibrationQuery(await openProject(p.get("space")), p));
   if (p.get("view") === "history")
@@ -81,6 +129,45 @@ export async function POST(req: Request) {
     return Response.json({ error: "JSON 格式错误" }, { status: 400 });
   }
   const space = new URL(req.url).searchParams.get("space");
+  if (["workbuddyStatus", "workbuddyDisconnect", "workbuddyOnline"].includes(body?.type))
+    return respond(async () => {
+      const p = await openProject(space);
+      const id = z.uuid().parse(body.id);
+      const c = await officialConnection(p, id);
+      if (body.type === "workbuddyDisconnect") await disconnect(p, id);
+      return {
+        ...(await health(p, c)),
+        online: body.type === "workbuddyOnline" ? await online(p, c) : undefined,
+      };
+    });
+  if (["workbuddyPair", "workbuddyProbe", "workbuddyRevoke"].includes(body?.type))
+    return respond(async () =>
+      deviceAction(await openProject(space), body, Number(new URL(req.url).port || 80)),
+    );
+  if (body?.type === "workbuddyResolve")
+    return respond(async () =>
+      reconcile(
+        await openProject(space),
+        refSchema.parse(body.ref),
+        z.enum(["ack", "extend"]).parse(body.action),
+      ),
+    );
+  if (body?.type === "previewTrajectory")
+    return respond(async () => previewTrajectory((await openProject(space)).id, body));
+  if (qualityActions.includes(body?.type))
+    return respond(async () => qualityCommand(await openProject(space), body));
+  if (verificationActions.includes(body?.type))
+    return respond(async () => verificationCommand(await openProject(space), body));
+  if (issueActions.includes(body?.type))
+    return respond(async () => issueCommand(await openProject(space), body));
+  if (body?.type === "dify")
+    return respond(async () => difyCommand(await openProject(space), body));
+  if (body?.type === "traceKey")
+    return respond(async () => traceKey((await openProject(space)).id, body));
+  if (body?.type === "runGate" || body?.type === "verifyGate")
+    return respond(async () => checkCommand(await openProject(space), body));
+  if (gateActions.includes(body?.type))
+    return respond(async () => gateCommand(await openProject(space), body));
   if (calibrationActions.includes(body?.type))
     return respond(async () => calibrationCommand(await openProject(space), body));
   if (["schedule", "scheduleAction", "readNotice"].includes(body?.type))

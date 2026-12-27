@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { setup } from "./fixtures/workbuddy/remote";
+import { storage } from "../lib/storage";
+import { complete, credential, disconnect, checkOrigin } from "../lib/workbuddy/oauth";
+import { checkedUrl } from "../lib/workbuddy/transport";
+
+test("WorkBuddy v2 授权绑定、重放、缺权、刷新互斥、账号漂移与撤销", async (t) => {
+  const { state, p, id, consent, authorize } = await setup(t);
+  const db = storage().db;
+  assert.throws(() => checkOrigin("remote.invalid"));
+  assert.throws(() => checkedUrl("https://untrusted.invalid/acp", "acp"));
+  const { q, cookie } = await consent();
+  assert.equal(q.get("scope"), "user.task.invokable user.task.readable");
+  await assert.rejects(complete(p, q, "invalid"));
+  assert.equal(state.exchanges, 0);
+  await db.query("UPDATE ek_wb_oauth_states SET expires=0 WHERE space=$1", [p.id]);
+  await assert.rejects(complete(p, q, cookie));
+  state.scope = "user.task.readable";
+  await assert.rejects(authorize(), /授权范围/);
+  state.scope = "user.task.readable user.task.invokable";
+  const c = await consent();
+  const race = await Promise.allSettled([complete(p, c.q, c.cookie), complete(p, c.q, c.cookie)]);
+  assert.equal(race.filter((x) => x.status === "fulfilled").length, 1);
+  assert.equal(state.exchanges, 2);
+  const g = { id, generation: 1, dispatch: "cloud_acp" as const };
+  const grant = async () =>
+    (await db.query("SELECT * FROM ek_wb_grants WHERE space=$1", [p.id])).rows[0];
+  assert.ok(!(await grant()).secret.toString().includes("fixture"));
+  await db.query("UPDATE ek_wb_grants SET expires=0 WHERE space=$1", [p.id]);
+  const f = await Promise.all(Array.from({ length: 4 }, () => credential(p, g)));
+  assert.equal(state.refresh, 1);
+  assert.ok(f.every((x) => x.access === "fixture-replacement"));
+  const original = state.who;
+  state.who = "other";
+  await assert.rejects(authorize(), /变化/);
+  state.who = original;
+  state.rotating = true;
+  await assert.rejects(credential(p, g, 2));
+  assert.equal((await grant()).secret, null);
+  await authorize();
+  state.delay = 120;
+  const pending = authorize();
+  while (state.exchanges < 5) await new Promise((r) => setTimeout(r, 10));
+  await disconnect(p, id);
+  await assert.rejects(pending);
+  assert.equal((await grant()).secret, null);
+});

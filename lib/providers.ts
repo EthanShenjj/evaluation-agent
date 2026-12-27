@@ -1,8 +1,10 @@
+import { validateTrace } from "./trajectory";
 import { request as http } from "node:http";
 import { request as https } from "node:https";
 import { z } from "zod";
 import {
   recordSchema,
+  recordFields,
   type Case,
   type Connection,
   type JudgeResult,
@@ -20,6 +22,7 @@ function message(e: unknown) {
 
 // No retries or redirects: the remote Agent may have side effects.
 async function post({ config, key }: Client, body: unknown, signal: AbortSignal) {
+  if (config.protocol === "workbuddy") throw Error("WorkBuddy 请使用后台队列");
   const endpoint = new URL(config.url);
   const deadline = AbortSignal.timeout(60000);
   const combined = AbortSignal.any([signal, deadline]);
@@ -87,12 +90,19 @@ const completion = z.object({
     .min(1),
   usage: z.object({ total_tokens: z.int().nonnegative().optional() }).optional(),
 });
-async function chat(client: Client, system: string, user: string, signal: AbortSignal) {
+export async function chat(
+  client: Client,
+  system: string,
+  user: string,
+  signal: AbortSignal,
+  outputLimit?: number,
+) {
   const data = completion.parse(
     await post(
       client,
       {
         model: client.config.model,
+        ...(outputLimit ? { max_tokens: outputLimit } : {}),
         messages: [
           ...(system ? [{ role: "system", content: system }] : []),
           { role: "user", content: user },
@@ -117,13 +127,14 @@ export async function probe(client: Client, signal: AbortSignal) {
 function parse(text: string) {
   return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, ""));
 }
-const serviceResult = recordSchema
-  .pick({ outcome: true, trace: true, error: true, media: true, debugLog: true })
+const serviceResult = recordFields
+  .pick({ outcome: true, trace: true, traceMeta: true, error: true, media: true, debugLog: true })
   .extend({
     ms: recordSchema.shape.ms.optional(),
     tokens: recordSchema.shape.tokens.default(0),
     cost: recordSchema.shape.cost.default(0),
-  });
+  })
+  .superRefine(validateTrace);
 export async function execute(
   client: Client,
   agent: Agent,
@@ -226,7 +237,7 @@ export async function judge(
         expected: c.expected,
         comparisons: c.operators,
         outcome: t.outcome,
-        trace: t.trace,
+        trace: t.trace.map(({ tool, args, result, ok }) => ({ tool, args, result, ok })),
       }),
       signal,
     );

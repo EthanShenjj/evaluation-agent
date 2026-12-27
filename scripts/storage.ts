@@ -107,7 +107,34 @@ async function verify(p: Project, original: ReturnType<typeof legacy>) {
     )
       throw Error("校准任务或关联标准不完整 " + task.id);
   }
+  const gates = await storage().db.query(
+    `SELECT count(*)::int AS total, count(*) FILTER (WHERE
+      c.result->>'outcome' IS DISTINCT FROM (CASE WHEN c.outcome='PENDING' THEN NULL ELSE c.outcome END)
+      OR c.snapshot->'config' IS DISTINCT FROM v.config
+      OR (c.outcome IN ('PASS','WARN','BLOCK') AND (j.state <> 'completed'
+       OR NOT (j.info->'versions' @> jsonb_build_array(jsonb_build_object('reportId',c.report_id)))
+       OR (v.config->'baseline'->>'kind'<>'none' AND c.baseline_report_id IS NULL))))::int AS bad
+     FROM ek_gate_checks c JOIN ek_gate_versions v USING(space,policy_id,version)
+     JOIN ek_jobs j ON j.space=c.space AND j.id=c.job_id WHERE c.space=$1`,
+    [p.id],
+  );
+  if (gates.rows[0].bad) throw Error("门禁记录或关联报告不完整");
+  const issues=await storage().db.query(`SELECT count(*)::int total,
+    count(*) FILTER (WHERE i.current_link_id IS NOT NULL AND (l.id IS NULL OR NOT EXISTS
+    (SELECT 1 FROM ek_assets d, json_array_elements(d.value->'cases') c
+     WHERE d.space=i.space AND d.kind='datasets' AND d.id=l.dataset_id AND c->>'id'=l.case_id)))::int bad
+    FROM ek_issues i LEFT JOIN ek_issue_cases l ON (l.space,l.issue_id,l.id)=(i.space,i.id,i.current_link_id)
+    WHERE i.space=$1`,[p.id]);
+  if(issues.rows[0].bad)throw Error("问题关联用例不完整");
+  const {rows:[quality]}=await storage().db.query(`SELECT count(*)::int n,count(*) FILTER (WHERE
+   (s.result_id IS NOT NULL AND (r.id IS NULL OR r.decision<>s.decision OR r.trace_id<>s.trace_id OR r.revision<>s.snapshot OR r.source_rev<>s.source_rev))
+   OR (s.result_id IS NULL AND NOT s.cleaned AND s.decision->>'selected'='true'))::int bad
+   FROM ek_quality_samples s LEFT JOIN ek_quality_results r ON r.space=s.space AND r.id=s.result_id WHERE s.space=$1`,[p.id]);
+  if(quality.bad)throw Error("在线质量当前结果与来源修订不一致");
   console.log(p.space, {
+    quality:quality.n,
+    issues:issues.rows[0].total,
+    gates: gates.rows[0].total,
     agents: state.agents.length,
     datasets: state.datasets.length,
     runs: state.runs.length,

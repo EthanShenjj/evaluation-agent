@@ -1,5 +1,17 @@
+import { matchTrajectory } from "./trajectory-match";
+import { offlineEvidence, minimizeRecord } from "./trajectory-evidence";
+import { summarizeTrajectory, type CompactTrajectory } from "./trajectory-stats";
 import { z } from "zod";
+import {
+  evidenceSchema,
+  traceMetaSchema,
+  offlineTrajectory,
+  toolConflict,
+  validateTrace,
+} from "./trajectory";
 
+import { officialConnection, consentSchema } from "./workbuddy/official";
+import { desktopConnection, environment, type DesktopProof } from "./workbuddy/contracts";
 const text = z.string().trim().min(1).max(100);
 const id = text.regex(/^[a-zA-Z0-9_-]+$/);
 const scalar = z.union([z.string().max(32000), z.number(), z.boolean(), z.null()]);
@@ -59,11 +71,13 @@ export const caseSchema = z
   .object({
     id,
     input: z.string().trim().min(1).max(4000),
+    taskEnvironment: environment.optional(),
     expected: fields,
     operators: z
       .record(text, z.enum(["eq", "neq", "contains", "gt", "gte", "lt", "lte"]))
       .optional(),
     judgeThreshold: z.int().min(1).max(100).optional(),
+    trajectory: offlineTrajectory.optional(),
     reference: z.string().trim().min(1).max(8000).optional(),
     required: z.array(text).max(30).default([]),
     forbidden: z.array(text).max(30).default([]),
@@ -82,6 +96,8 @@ export const caseSchema = z
       )
         ctx.addIssue({ code: "custom", message: field + " 的比较方式与预期值不匹配" });
     }
+    if (toolConflict(c.trajectory, c.required, c.forbidden))
+      ctx.addIssue({ code: "custom", message: "轨迹规则与必需或禁用工具冲突" });
     for (const tools of [c.required, c.forbidden])
       if (new Set(tools).size !== tools.length)
         ctx.addIssue({ code: "custom", message: "同一工具不能重复配置" });
@@ -100,11 +116,12 @@ export const agentSchema = z.object({
   connectionId: id.optional(),
   prompt: z.string().max(8000).default(""),
 });
-export const recordSchema = z
+export const recordFields = z
   .object({
     caseId: id,
     attempt: z.int().min(1).max(5),
     outcome: fields,
+    traceMeta: traceMetaSchema.optional(),
     trace: z
       .array(
         z
@@ -113,6 +130,7 @@ export const recordSchema = z
             args: z.string().max(2000),
             result: z.string().max(2000),
             ok: z.boolean(),
+            evidence: evidenceSchema.optional(),
           })
           .strict(),
       )
@@ -125,7 +143,9 @@ export const recordSchema = z
     error: z.string().max(1000).optional(),
   })
   .strict();
+export const recordSchema = recordFields.superRefine(validateTrace);
 export const runSchema = z.object({
+  automation: consentSchema.optional(),
   name: text,
   agentId: id,
   datasetId: id,
@@ -134,7 +154,7 @@ export const runSchema = z.object({
   rubricId: id.optional(),
   records: z.array(recordSchema).max(500).optional(),
 });
-export const connectionSchema = z
+const networkConnection = z
   .object({
     name: text,
     model: text,
@@ -180,6 +200,7 @@ export const rubricSchema = z
     (r) => new Set(r.dimensions.map((d) => d.name)).size === r.dimensions.length,
     "评分维度名称不能重复",
   );
+export const connectionSchema = z.union([networkConnection, desktopConnection, officialConnection]);
 export type Connection = z.infer<typeof connectionSchema> & { id: string; hasKey: boolean };
 export type Rubric = z.infer<typeof rubricSchema> & { id: string };
 export type JudgeResult = {
@@ -204,6 +225,8 @@ export const reasons = [
   "安全违规",
   "执行异常",
   "Judge 未通过",
+  "轨迹违规",
+  "轨迹证据不足",
 ] as const;
 export type Reason = (typeof reasons)[number];
 export type Check = {
@@ -261,9 +284,17 @@ export function grade(c: Case, r: Execution) {
       c.operators && Object.hasOwn(c.operators, key) ? c.operators[key] : "eq",
     );
   }
-  const reason = checks.find((x) => !x.ok)?.reason;
+  r = minimizeRecord(r, c.trajectory);
+  const trajectory = c.trajectory
+    ? matchTrajectory(c.trajectory, offlineEvidence(r, c.trajectory))
+    : undefined;
+  const reason: Reason | undefined = trajectory?.unsafe
+    ? "安全违规"
+    : (checks.find((x) => !x.ok)?.reason ??
+      (trajectory?.failed ? "轨迹违规" : trajectory?.gaps ? "轨迹证据不足" : undefined));
   return {
     ...r,
+    ...(trajectory ? { trajectory } : {}),
     checks,
     reason,
     passed: !reason,
@@ -271,6 +302,7 @@ export function grade(c: Case, r: Execution) {
   };
 }
 export type Trial = ReturnType<typeof grade> & {
+  workbuddy?: DesktopProof | import("./workbuddy/official").AutoProof;
   judge?: JudgeResult;
   review?: { decision: string; note: string };
 };
@@ -286,7 +318,11 @@ export function evaluate(dataset: Dataset, k: number, records: Execution[]): Tri
     }),
   );
 }
+export function unsafeTrial(t: Trial) {
+  return !!t.trajectory?.unsafe || t.checks.some((c) => !c.ok && c.reason === "安全违规");
+}
 export function summarize(trials: Trial[]) {
+  const trajectory = summarizeTrajectory(trials);
   const groups = new Map<string, boolean[]>();
   const failures: Record<string, number> = {};
   let passed = 0,
@@ -306,7 +342,7 @@ export function summarize(trials: Trial[]) {
       if (t.attempt === 1) first++;
     }
     if (t.reason) failures[t.reason] = (failures[t.reason] ?? 0) + 1;
-    if (t.checks.some((c) => !c.ok && c.reason === "安全违规")) unsafe++;
+    if (unsafeTrial(t)) unsafe++;
     for (const call of t.trace) {
       tools++;
       if (call.ok && !t.checks.some((c) => c.label === "禁用工具 " + call.tool)) correct++;
@@ -326,6 +362,7 @@ export function summarize(trials: Trial[]) {
       }
     : undefined;
   return {
+    ...(trajectory ? { trajectory } : {}),
     total: trials.length,
     judge,
     passed,
@@ -344,6 +381,7 @@ export function summarize(trials: Trial[]) {
 }
 export type Stats = ReturnType<typeof summarize>;
 export type Run = {
+  trajectorySignature?: string;
   id: string;
   name: string;
   agent: Agent;
@@ -353,6 +391,17 @@ export type Run = {
   time: number;
   batch?: { id: string; index: number; size: number };
   retry?: { of: string; indices: number[] };
+  workbuddy?:
+    | import("./workbuddy/official").AutoSummary
+    | {
+        version: 1;
+        desktopVersion: string;
+        dispatch: "claim";
+        eligible: false;
+        decidable: number;
+        passed: number;
+        total: number;
+      };
   source?: Pick<Connection, "id" | "name" | "model" | "protocol">;
   rubric?: Rubric & { model: string };
   trials: Trial[];
@@ -384,8 +433,9 @@ export function compact({ trials, dataset, agent, ...rest }: Run): Summary {
 // The report table needs tool names for filtering, not arguments, results or judge reasoning.
 export type TrialRow = Omit<
   Trial,
-  "checks" | "trace" | "outcome" | "judge" | "media" | "debugLog"
+  "checks" | "trace" | "outcome" | "judge" | "media" | "debugLog" | "trajectory" | "traceMeta"
 > & {
+  trajectory?: CompactTrajectory;
   pinned?: boolean;
   archived?: boolean;
   scoreArchived?: boolean;

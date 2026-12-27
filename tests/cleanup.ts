@@ -7,7 +7,7 @@ export async function cleanupFixture(dir: string) {
   if (
     dir !== process.env.EVAL_DATA_DIR ||
     dirname(dir) !== tmpdir().replace(/\/$/, "") ||
-    !/^evalkit-(live|storage|browser)-[a-zA-Z0-9]{6}$/.test(basename(dir))
+    !/^evalkit-(live|storage|browser|trajectory)-[a-zA-Z0-9]{6}$/.test(basename(dir))
   )
     throw Error("测试目录不匹配");
   const { db, s3 } = storage();
@@ -21,6 +21,10 @@ export async function cleanupFixture(dir: string) {
           [scope],
         );
         for (const table of [
+          "ek_issues",
+          "ek_gate_checks",
+          "ek_gate_versions",
+          "ek_gate_policies",
           "ek_calibration_items",
           "ek_calibrations",
           "ek_trials",

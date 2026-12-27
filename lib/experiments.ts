@@ -14,7 +14,10 @@ export type Progress = {
 
 export function compatible(a: Summary, b: Summary) {
   return (
+    (a.id === b.id || (!a.workbuddy && !b.workbuddy)) &&
     a.dataset.id === b.dataset.id &&
+    a.trajectorySignature === b.trajectorySignature &&
+    a.stats.trajectory?.algorithm === b.stats.trajectory?.algorithm &&
     a.k === b.k &&
     a.mode === b.mode &&
     a.rubric?.id === b.rubric?.id
@@ -42,6 +45,7 @@ export function caseResults(reports: ReportIndex[]) {
 
 export const maxConcurrency = 4;
 export type JobState =
+  | "waiting_external"
   | "queued"
   | "running"
   | "pausing"
@@ -61,7 +65,27 @@ export type JobVersion = {
   attempt?: number;
   reportId?: string;
 };
+export type DesktopProgress = {
+  state:
+    | "queued"
+    | "awaiting_claim"
+    | "executing"
+    | "needs_input"
+    | "uncertain"
+    | "submitted"
+    | "stopped"
+    | "done";
+  ref?: string;
+  deadline?: number;
+  phase?: string;
+  round?: number;
+  remote?: string;
+  note?: string;
+};
 export type JobInfo = {
+  automation?: import("./workbuddy/official").AutoSpec;
+  planRevision?: number;
+  desktop?: DesktopProgress;
   planId?: string;
   baseline?: import("./regression").Baseline;
   comparison?: import("./regression").ComparisonResult;
@@ -76,6 +100,9 @@ export type JobInfo = {
   versions: JobVersion[];
 };
 export type Job = JobInfo & { id: string; state: JobState; message?: string };
+export function needsAttention(job: Job) {
+  return !finished(job) || job.desktop?.state === "uncertain";
+}
 export function finished(job: Pick<Job, "state">) {
   return job.state === "completed" || job.state === "cancelled";
 }

@@ -241,10 +241,14 @@ export function PlanHistory({
           </button>
           <h2>{plan.template.name}</h2>
         </div>
-        <button onClick={() => change()}>
-          <GitCompareArrows size={15} />
-          配置基线
-        </button>
+        {plan.template.automation ? (
+          <small>WorkBuddy 实际模型尚未核实。保留单轮报告，暂不计算跨轮趋势和基线。</small>
+        ) : (
+          <button onClick={() => change()}>
+            <GitCompareArrows size={15} />
+            配置基线
+          </button>
+        )}
       </div>
       {error && (
         <div role="alert" className="error">
@@ -380,6 +384,7 @@ export function PlanHistory({
                                       <small>当前固定基线</small>
                                     ) : (
                                       row.state === "completed" &&
+                                      !plan.template.automation &&
                                       row.condition === compatible &&
                                       !(source && isFixed) && (
                                         <button className="link" onClick={() => change(r)}>

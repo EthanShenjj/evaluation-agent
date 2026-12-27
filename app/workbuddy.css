@@ -1,0 +1,61 @@
+.wb {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wb-panel {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 16px;
+  border: 1px solid #dad9f4;
+  border-radius: 10px;
+  background: #f7f7ff;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #333454;
+}
+.wb-panel > button {
+  justify-self: start;
+}
+.wb .row,
+.wb .between {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.wb .wb-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  color: #68677a;
+  font-size: 13px;
+  margin: 10px 0;
+}
+.wb details {
+  min-width: 0;
+  max-width: 100%;
+}
+.wb details[open] {
+  flex-basis: 100%;
+}
+.wb summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.wb pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: white;
+  border: 1px solid #ddddeb;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  user-select: all;
+  line-height: 1.55;
+}
+.wb-panel p {
+  margin: 0;
+  color: inherit;
+}
+.wb-panel .bad {
+  color: #ae3434;
+}

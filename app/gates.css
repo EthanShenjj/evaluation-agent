@@ -1,0 +1,247 @@
+.experiment-tabs {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.gate {
+  overflow-wrap: anywhere;
+}
+.gate :is(fieldset, .row > *, .between > *, .gate-rule > *, .gate-grid > *) {
+  min-width: 0;
+  max-width: 100%;
+}
+.gate fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.gate-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.gate label {
+  font-weight: 500;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.gate :is(select, input) {
+  font-size: 14px;
+  font-weight: 400;
+  max-width: 100%;
+}
+.gate small,
+.gate-case small {
+  display: block;
+  color: var(--muted);
+}
+.gate .gate-case,
+.gate-threshold label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gate .gate-case {
+  align-items: flex-start;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.gate input[type="checkbox"] {
+  accent-color: var(--purple);
+  min-height: 16px;
+  flex: none;
+}
+.gate summary {
+  color: var(--purple);
+  font-weight: 500;
+  padding: 6px 0;
+}
+.gate-note {
+  background: #fff7e6;
+  color: #8b5218;
+  padding: 12px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.gate-thresholds {
+  display: grid;
+  gap: 10px;
+}
+.gate-threshold {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(150px, 1fr) 65px minmax(80px, 120px) 62px 90px;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg);
+  border-radius: 8px;
+}
+.gate-item,
+.gate-actions {
+  padding: 18px 22px;
+}
+.gate-item + .gate-item {
+  border-top: 1px solid var(--line);
+}
+.gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  position: sticky;
+  bottom: 10px;
+  box-shadow: 0 4px 24px #29265a12;
+}
+.gate-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 6px;
+  color: #525a71;
+  background: #f2f3f9;
+  padding: 5px 10px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.gate-verdict::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.gate-verdict.PASS {
+  background: #e6f8f2;
+}
+.gate-verdict.BLOCK {
+  background: #ffedf0;
+}
+.gate-verdict.WARN,
+.gate-verdict.INVALID {
+  background: #fff5de;
+}
+.gate-verdict.PASS,
+.gate-pass {
+  color: #087859;
+}
+.gate-verdict.BLOCK,
+.gate-block {
+  color: #bb2844;
+}
+.gate-verdict.WARN,
+.gate-verdict.INVALID,
+.gate-missing,
+.gate-warn {
+  color: #955b0a;
+}
+.gate-table {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.gate-rule {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 1fr 1fr 1.4fr 0.8fr;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+  padding: 13px 16px;
+}
+.gate-head {
+  background: var(--bg);
+  color: var(--muted);
+}
+.gate-rulerow {
+  border-top: 1px solid var(--line);
+}
+.gate-rulerow details {
+  padding: 0 16px 10px;
+  font-size: 13px;
+}
+@media (max-width: 750px) {
+  .gate-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gate .padded,
+  .gate-item,
+  .gate-actions {
+    padding: 15px;
+  }
+  .gate-threshold {
+    grid-template-columns: auto minmax(62px, 1fr) auto 76px;
+    gap: 6px;
+  }
+  .gate-threshold label {
+    grid-column: 1/-1;
+  }
+  .gate-threshold :is(input, select) {
+    padding-inline: 6px;
+  }
+  .gate-rule {
+    grid-template-columns: 1fr 1fr;
+  }
+  .gate-rule span::before {
+    content: attr(data-field) " ";
+    color: var(--muted);
+  }
+  .gate-head {
+    display: none;
+  }
+  .gate-rule strong {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .gate-actions {
+    bottom: 0;
+  }
+}
+.gate button[aria-pressed="true"] {
+  background: #efecff;
+  color: var(--purple);
+  border-color: #d4cdfd;
+}
+.gate-list {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1.4fr auto;
+  gap: 15px;
+  align-items: center;
+}
+.gate-list small {
+  margin-top: 5px;
+}
+.gate :is(h2, h3) {
+  overflow-wrap: anywhere;
+}
+.gate :is(.gate-item, .gate-note) {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .gate-list {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .gate-list button {
+    justify-self: start;
+  }
+}
+
+.gate button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gate-issue {
+  border-left: 3px solid #cd3852;
+  border-radius: 7px;
+  padding: 12px 14px;
+  background: #fff5f6;
+  color: #9e243c;
+}
+.gate-rule b {
+  overflow-wrap: anywhere;
+}
+.gate-rulerow details {
+  border: none;
+}
+.gate-actions {
+  position: static;
+}

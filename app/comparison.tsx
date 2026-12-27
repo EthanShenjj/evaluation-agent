@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowLeft, FileSpreadsheet, RotateCcw } from "lucide-react";
 import type { ReportIndex } from "../lib/engine";
+import { trajectoryChange } from "../lib/trajectory-stats";
 import { canRetry, caseResults } from "../lib/experiments";
 import { Empty, Select, pct, saveExcel, stamp } from "./shared";
 
@@ -50,12 +51,16 @@ export function RetryButton({ run, retry }: { run: ReportIndex; retry: (r: Repor
 }
 
 export function Comparison({
+  backLabel,
   reports,
   back,
   open,
   retry,
   baseline,
+  previewGate,
 }: {
+  backLabel?: string;
+  previewGate: (candidate: ReportIndex) => void;
   reports: ReportIndex[];
   back: () => void;
   open: (id: string) => void;
@@ -75,9 +80,29 @@ export function Comparison({
       <div className="between">
         <button className="link" onClick={back}>
           <ArrowLeft size={16} />
-          返回实验列表
+          {backLabel ?? "返回实验列表"}
         </button>
-        <ExportExcel reports={reports} />
+        <div className="row">
+          {reports.length === 2 ? (
+            <button onClick={() => previewGate(reports[1])}>试算门禁</button>
+          ) : (
+            <Select
+              label="试算门禁"
+              value=""
+              onChange={(id) => previewGate(reports.find((r) => r.id === id)!)}
+            >
+              <option value="" disabled>
+                试算门禁
+              </option>
+              {reports.slice(1).map((r) => (
+                <option key={r.id} value={r.id}>
+                  {label(r)}
+                </option>
+              ))}
+            </Select>
+          )}
+          <ExportExcel reports={reports} />
+        </div>
       </div>
       <section className="panel">
         <div className="panel-head">
@@ -206,6 +231,23 @@ export function Comparison({
                               <i key={t.attempt} className={t.passed ? "hit" : ""} />
                             ))}
                         </span>
+                        {c.trajectory &&
+                          i > 0 &&
+                          reports[i].trials
+                            .filter((t) => t.caseId === c.id)
+                            .map((t) => {
+                              const delta = trajectoryChange(
+                                base.trials.find(
+                                  (b) => b.caseId === c.id && b.attempt === t.attempt,
+                                )?.trajectory,
+                                t.trajectory,
+                              );
+                              return delta ? (
+                                <small className="tr-row" key={t.attempt}>
+                                  第 {t.attempt} 次 · {delta}
+                                </small>
+                              ) : null;
+                            })}
                         {n} / {base.k}　
                         {n !== counts[0] && (
                           <b className={n > counts[0] ? "good" : "bad"}>

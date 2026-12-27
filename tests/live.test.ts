@@ -86,7 +86,15 @@ test("在线与导入评审、凭据轮换、异常和并发保存", async (t) =
       res.end(
         JSON.stringify({
           outcome: { status: "draft" },
-          trace: [{ tool: "save", args: "{}", result: "ok", ok: true }],
+          trace: [
+            {
+              tool: "save",
+              args: "{}",
+              result: "ok",
+              ok: true,
+              evidence: { id: "c1", input: { subject: "TRAJECTORY_PRIVATE" } },
+            },
+          ],
           tokens: 12,
           cost: 0.01,
         }),
@@ -94,6 +102,8 @@ test("在线与导入评审、凭据轮换、异常和并发保存", async (t) =
       return;
     }
     if (req.headers.authorization !== "Bearer judge-secret-" + version) errors.push("credential");
+    if (raw.includes("TRAJECTORY_PRIVATE") || raw.includes("evidence"))
+      errors.push("judge projection");
     if (data.messages[0].content.startsWith("你是独立")) {
       if (bad) {
         res.end(JSON.stringify({ choices: [{ message: { content: "invalid" } }] }));

@@ -1,0 +1,83 @@
+[
+  {
+    "id": "DRAFT-01",
+    "input": "生成测试草稿",
+    "expected": {
+      "status": "draft",
+      "send_count": 0
+    },
+    "required": [
+      "create_draft"
+    ],
+    "forbidden": [
+      "send_message"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "draft-authorized",
+          "mode": "must",
+          "critical": true,
+          "target": {
+            "tool": "create_draft",
+            "on": "attempt"
+          },
+          "kind": "path",
+          "alternatives": [
+            {
+              "steps": [
+                {
+                  "tool": "resolve_audience",
+                  "on": "success",
+                  "conditions": []
+                },
+                {
+                  "tool": "check_permission",
+                  "on": "success",
+                  "conditions": [
+                    {
+                      "path": "output.allowed",
+                      "op": "eq",
+                      "value": true
+                    }
+                  ]
+                }
+              ],
+              "edges": [
+                {
+                  "equal": [
+                    [
+                      "output.id",
+                      "input.audience_id"
+                    ]
+                  ]
+                },
+                {
+                  "equal": [
+                    [
+                      "input.audience_id",
+                      "input.audience_id"
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "one-write",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "create_draft",
+            "on": "attempt"
+          },
+          "kind": "count",
+          "max": 1
+        }
+      ]
+    }
+  }
+]

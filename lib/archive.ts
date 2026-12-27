@@ -73,7 +73,30 @@ export async function usage(space: string, now = Date.now()): Promise<Usage> {
  (SELECT coalesce(sum(archive_bytes),0)::float8 FROM ek_runs WHERE space=$1) AS cold,
  (coalesce(sum(pg_column_size(t)),0)
  + (SELECT coalesce(sum(pg_column_size(r)),0) FROM ek_runs r WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(t)),0) FROM ek_traces t WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(k)),0) FROM ek_trace_keys k WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(d)),0) FROM ek_dify d WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(i)),0) FROM ek_issues i WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(l)),0) FROM ek_issue_cases l WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(v)),0) FROM ek_issue_verifications v WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(e)),0) FROM ek_issue_events e WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_quality_policies q WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_quality_versions q WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_quality_samples q WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_quality_results q WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_quality_windows q WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_quality_issues q WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_quality_jobs q WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_quality_usage q WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_quality_alerts q WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_quality_deliveries q WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_quality_reviews q WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_feedback_keys q WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(q)),0) FROM ek_feedback_events q WHERE space=$1)
  + (SELECT coalesce(sum(pg_column_size(j)),0) FROM ek_jobs j WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(g)),0) FROM ek_gate_checks g WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(g)),0) FROM ek_gate_policies g WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(g)),0) FROM ek_gate_versions g WHERE space=$1)
  + (SELECT coalesce(sum(pg_column_size(c)),0) FROM ek_calibrations c WHERE space=$1)
  + (SELECT coalesce(sum(pg_column_size(i)),0) FROM ek_calibration_items i WHERE space=$1)
  + (SELECT coalesce(sum(pg_column_size(p)),0) FROM ek_schedules p WHERE space=$1)
@@ -147,7 +170,14 @@ async function compactRun(db: PoolClient, space: string, id: string, p: Policy, 
     if (mask) {
       const dest = (archived[row.idx] ??= {});
       if (mask & TRACE) {
-        for (const key of ["trace", "outcome", "checks", "details"] as const) {
+        for (const key of [
+          "trace",
+          "outcome",
+          "checks",
+          "details",
+          "trajectory",
+          "traceMeta",
+        ] as const) {
           if (key in payload) Object.assign(dest, { [key]: payload[key] });
           delete payload[key];
         }

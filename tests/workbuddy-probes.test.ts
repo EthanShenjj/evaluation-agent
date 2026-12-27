@@ -1,0 +1,26 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { fixture } from "./fixtures/workbuddy/auto";
+import { cloudMock } from "./fixtures/workbuddy/cloud";
+import { probe, acknowledgeProbe } from "../lib/workbuddy/probes";
+import { health } from "../lib/workbuddy/access";
+import { jobs } from "../lib/jobs";
+test("手动合成探针独立记账、断线重连、同标签不重发、异常待核对", async (t) => {
+  const { p, id, c, state, enqueue } = await fixture(t);
+  const { handle, obs } = cloudMock((q) => /PING-[a-f0-9]+/.exec(q)?.[0] ?? "bad");
+  state.onApi = handle;
+  const receipt = await probe(p, id, "local-probe-1");
+  assert.ok(receipt.match);
+  assert.equal(receipt.loads, 2);
+  assert.equal(obs.sessions, 2);
+  assert.equal((await jobs(p)).length, 0);
+  await assert.rejects(probe(p, id, "local-probe-1"));
+  assert.equal((await health(p, c)).remaining, 19);
+  obs.drop = true;
+  await assert.rejects(probe(p, id, "local-probe-2"));
+  await assert.rejects(enqueue());
+  await acknowledgeProbe(p, id, "local-probe-2");
+  await enqueue();
+  assert.equal((await health(p, c)).remaining, 18);
+  assert.equal(obs.created.length, 2);
+});

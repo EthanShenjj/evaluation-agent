@@ -1,3 +1,8 @@
+import { compactTrajectory } from "./trajectory-stats";
+import { qualitySQL } from "./quality-schema";
+import { issueSQL } from "./issue-schema";
+import { caseKey } from "./issue";
+import { gateSQL } from "./gate-schema";
 import { queueSQL } from "./queue-schema";
 import { calibrationSQL } from "./calibration-schema";
 import { TRACE, SCORE, MEDIA, LOG } from "./retention";
@@ -76,9 +81,19 @@ export async function transaction<T>(fn: (db: PoolClient) => Promise<T>) {
 }
 
 export async function install() {
-  const { db, s3 } = storage();
+  const { s3 } = storage();
   if (!(await s3.bucketExists(bucket))) await s3.makeBucket(bucket, "us-east-1");
-  await db.query(`
+  // Trace ingestion reads the child first and checks the project FK on insert.
+  // Take that lock first too. Never hold the parent while waiting for a writer
+  // to upgrade its read lock. Retry only this side-effect-free DDL transaction.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await transaction(async (db) => {
+        await db.query("SELECT pg_advisory_xact_lock(hashtext('evalkit:install'))");
+        await db.query("SET LOCAL lock_timeout='150ms'");
+        if ((await db.query("SELECT to_regclass('ek_traces') AS existing")).rows[0].existing)
+          await db.query("LOCK TABLE ek_traces IN ACCESS EXCLUSIVE MODE");
+        await db.query(`
     CREATE TABLE IF NOT EXISTS ek_spaces (
       space text PRIMARY KEY, migrated_hash text, initialized_at timestamptz DEFAULT now()
     );
@@ -111,9 +126,34 @@ export async function install() {
       space text REFERENCES ek_spaces ON DELETE CASCADE, key text NOT NULL, PRIMARY KEY(space,key)
     );
     CREATE INDEX IF NOT EXISTS ek_trial_case ON ek_trials(space,(result->>'caseId'));
+    CREATE TABLE IF NOT EXISTS ek_trace_keys (
+      space text PRIMARY KEY REFERENCES ek_spaces ON DELETE CASCADE,
+      fingerprint text NOT NULL UNIQUE, suffix text NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ek_traces (
+      space text REFERENCES ek_spaces ON DELETE CASCADE, id text, started double precision NOT NULL,
+      summary jsonb NOT NULL, spans jsonb NOT NULL, PRIMARY KEY(space,id)
+    );
+    CREATE INDEX IF NOT EXISTS ek_trace_time ON ek_traces(space,started DESC,id DESC);
+    CREATE TABLE IF NOT EXISTS ek_dify (
+      space text REFERENCES ek_spaces ON DELETE CASCADE, id text, name text NOT NULL, url text NOT NULL,
+      secret bytea NOT NULL, capture boolean NOT NULL, checked bigint, problem text,
+      PRIMARY KEY(space,id), UNIQUE(space,name)
+    );
     ${queueSQL}
     ${calibrationSQL}
-  `);
+    ${gateSQL}
+    ${issueSQL}
+    ${qualitySQL}
+     `);
+      });
+      return;
+    } catch (e) {
+      if (attempt >= 12 || !["55P03", "40P01"].includes((e as { code?: string }).code ?? ""))
+        throw e;
+      await new Promise((resolve) => setTimeout(resolve, 40 + Math.random() * 80));
+    }
+  }
 }
 type DB = Pool | PoolClient;
 export const kinds = ["agents", "datasets", "connections", "rubrics"] as const;
@@ -138,22 +178,48 @@ export async function datasetById(
   return rows[0]?.value;
 }
 // Keep prior rows addressable by reports; only the head revision is editable.
-export async function reviseDataset(
+export async function latestDataset(db: DB, space: string, name: string) {
+  const { rows } = await db.query(
+    "SELECT value FROM ek_assets WHERE space=$1 AND kind='datasets' AND value->>'name'=$2 ORDER BY seq DESC LIMIT 1",
+    [space, name],
+  );
+  return rows[0]?.value as Dataset | undefined;
+}
+export async function writeDataset(
+  db: PoolClient,
   space: string,
-  baseId: string,
+  baseId: string | null,
   id: string,
   data: Pick<Dataset, "name" | "cases">,
 ) {
-  return transaction(async (db) => {
-    await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [space]);
-    const { rows } = await db.query(
-      "SELECT value FROM ek_assets WHERE space=$1 AND kind='datasets' AND value->>'name'=$2 ORDER BY seq DESC LIMIT 1",
-      [space, data.name],
-    );
-    const base = rows[0]?.value as Dataset | undefined;
-    if (!base || base.id !== baseId) throw Error("评测集已更新，请刷新页面后重新编辑");
-    await addAsset(db, space, "datasets", { ...data, id, version: (base.version ?? 1) + 1 });
-  });
+  await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [space]);
+  const base = await latestDataset(db, space, data.name);
+  if (baseId ? base?.id !== baseId : !!base)
+    throw Error(baseId ? "评测集已更新，请刷新页面后重新编辑" : "请为评测集使用新名称");
+  const next: Dataset = base ? { ...data, id, version: (base.version ?? 1) + 1 } : { ...data, id };
+  await addAsset(db, space, "datasets", next);
+  if (base) {
+    // Only an unbroken series of unchanged cases carries provenance forward.
+    const old = new Map(base.cases.map((c) => [c.id, caseKey(c)]));
+    const same = data.cases.filter((c) => old.get(c.id) === caseKey(c)).map((c) => c.id);
+    if (same.length)
+      await db.query(
+        `INSERT INTO ek_issue_cases
+    (space,id,issue_id,dataset_id,case_id,case_digest,origin_link_id,parent_link_id,kind,created_at)
+    SELECT space,gen_random_uuid()::text,issue_id,$3,case_id,case_digest,origin_link_id,id,'inherit',$5
+    FROM ek_issue_cases WHERE space=$1 AND dataset_id=$2 AND case_id=ANY($4::text[])`,
+        [space, baseId, id, same, Date.now()],
+      );
+  }
+  return next;
+}
+export async function reviseDataset(
+  space: string,
+  baseId: string | null,
+  id: string,
+  data: Pick<Dataset, "name" | "cases">,
+) {
+  return transaction((db) => writeDataset(db, space, baseId, id, data));
 }
 export async function workspace(space: string, db: DB = storage().db) {
   const state: Workspace = { agents: [], datasets: [], connections: [], rubrics: [], runs: [] };
@@ -174,16 +240,29 @@ export async function workspace(space: string, db: DB = storage().db) {
 
 // Each gzip member is independently readable by S3 byte range. One PUT per experiment.
 async function pack(t: Trial) {
-  const { trace, outcome, checks, judge, review, media, debugLog, ...metrics } = t;
+  const {
+    trace,
+    outcome,
+    checks,
+    judge,
+    review,
+    media,
+    debugLog,
+    trajectory,
+    traceMeta,
+    ...metrics
+  } = t;
   const { details, ...score } = judge ?? {};
   const result: TrialRow = {
     ...metrics,
+    ...(trajectory ? { trajectory: compactTrajectory(trajectory) } : {}),
     tools: trace.map((x) => x.tool),
     hasChecks: checks.length > 0,
     judge: judge ? (score as Omit<NonNullable<Trial["judge"]>, "details">) : undefined,
   };
   const data = await compress(
-    JSON.stringify({ trace, outcome, checks, details, media, debugLog }) + "\n",
+    JSON.stringify({ trace, outcome, checks, details, media, debugLog, trajectory, traceMeta }) +
+      "\n",
   );
   return { data, result, review, extras: (media ? MEDIA : 0) | (debugLog ? LOG : 0) };
 }
@@ -236,7 +315,7 @@ export type Part = {
   sha: string;
 };
 export type Payload = Partial<
-  Pick<Trial, "trace" | "outcome" | "checks" | "media" | "debugLog">
+  Pick<Trial, "trace" | "outcome" | "checks" | "media" | "debugLog" | "trajectory" | "traceMeta">
 > & {
   details?: NonNullable<Trial["judge"]>["details"];
   result?: TrialRow;
@@ -254,8 +333,14 @@ export async function decode(row: Part, data: Buffer): Promise<Payload> {
 }
 function materialize(row: Part, hot: Payload, cold: Archive): Trial {
   const { result, details, ...payload } = { ...hot, ...cold[row.idx] };
-  const { tools, hasChecks, judge, ...metrics } = result ?? row.result;
-  if (!payload.trace || !payload.checks || !payload.outcome || (row.cold & SCORE && !result))
+  const { tools, hasChecks, judge, trajectory: summary, ...metrics } = result ?? row.result;
+  if (
+    (summary && !payload.trajectory) ||
+    !payload.trace ||
+    !payload.checks ||
+    !payload.outcome ||
+    (row.cold & SCORE && !result)
+  )
     throw Error("归档内容缺失");
   return {
     ...metrics,
@@ -319,7 +404,8 @@ export async function readRun(
     "SELECT * FROM ek_trials WHERE space=$1 AND run_id=$2 ORDER BY idx",
     [space, id],
   );
-  if (rows.length !== head.stats.total) throw Error("实验明细不完整");
+  if (rows.length !== head.stats.total || rows.some((row, i) => row.idx !== i))
+    throw Error("实验明细不完整");
   const cold =
     !summaryOnly || rows.some((t) => t.cold & SCORE) ? await readArchive(r.archive_key) : {};
   if (summaryOnly)

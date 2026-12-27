@@ -15,7 +15,7 @@ import { Empty, Modal, stamp, pct, Select } from "./shared";
 import { finished } from "../lib/experiments";
 import { states } from "./queue";
 
-export type ExperimentTab = "runs" | "plans" | "notices";
+export type ExperimentTab = "runs" | "plans" | "notices" | "gates";
 export function useSchedules(space: string, viewing: boolean) {
   const [data, set] = useState<ScheduleFeed>({ plans: [], notices: [], unread: 0 });
   const [error, setError] = useState("");
@@ -78,6 +78,9 @@ export function ExperimentTabs({
       >
         <Bell size={16} />
         结果通知 {!!data.unread && <b>{data.unread}</b>}
+      </button>
+      <button aria-pressed={tab === "gates"} onClick={() => select("gates")}>
+        发布门禁
       </button>
     </div>
   );
@@ -150,6 +153,14 @@ export function PlanList({
             <div className="between">
               <div className="row">
                 <strong>{p.template.name}</strong>
+                {p.template.automation && (
+                  <small>
+                    WorkBuddy ·{" "}
+                    {p.template.automation.dispatch === "cloud_acp" ? "云端" : "本地助理"} ·{" "}
+                    {p.template.automation.simulated ? "隔离模拟" : "官方接口"}
+                  </small>
+                )}
+                {p.reason && <small className="bad">{p.reason}</small>}
                 <span className={"badge" + (p.enabled ? "" : " neutral")}>
                   {p.enabled ? "已启用" : inactive ? "已触发" : "已停用"}
                 </span>

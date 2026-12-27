@@ -1,3 +1,4 @@
+import { targetNames, type Consent } from "../lib/workbuddy/official";
 import { useState } from "react";
 import type { ReportIndex, Workspace } from "../lib/engine";
 import { canRetry } from "../lib/experiments";
@@ -12,15 +13,23 @@ export function Retry({
   run: ReportIndex;
   work: Workspace;
   close: () => void;
-  submit: (id: string) => Promise<void>;
+  submit: (id: string, automation?: Consent) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
+  const auto = run.workbuddy?.version === 2 ? run.workbuddy : undefined;
+  const [agreed, agree] = useState(false);
   const [error, setError] = useState("");
   const count = run.trials.filter((t) => canRetry(run, t)).length;
   const calls = count * (Number(run.mode === "live") + Number(!!run.rubric));
   const host = (id?: string) => {
     const target = work.connections.find((c) => c.id === id);
-    return target ? new URL(target.url).host : "连接不可用";
+    return target
+      ? target.url
+        ? new URL(target.url).host
+        : auto
+          ? targetNames[auto.dispatch]
+          : "WorkBuddy 本机领取"
+      : "连接不可用";
   };
   return (
     <Modal
@@ -39,7 +48,18 @@ export function Retry({
         </p>
         {calls > 0 && (
           <div className="notice live-notice">
-            <strong>最多 {calls} 次请求，可能产生费用</strong>
+            <strong>
+              {auto
+                ? "重新发起 " + count + " 个独立任务，可能消耗积分"
+                : "最多 " + calls + " 次请求，可能产生费用"}
+            </strong>
+            {auto && (
+              <label>
+                <input type="checkbox" checked={agreed} onChange={(e) => agree(e.target.checked)} />
+                同意再次发送本次题面、提示词、合成材料和工具返回至{targetNames[auto.dispatch]}
+                {auto.dispatch === "cloud_acp" ? "，每任务最多 " + auto.maxTurns + " 回合" : ""}
+              </label>
+            )}
             {run.mode === "live" && (
               <p>
                 Agent · {run.source?.model}（{host(run.source?.id)}
@@ -66,12 +86,22 @@ export function Retry({
           </button>
           <button
             className="primary"
-            disabled={busy}
+            disabled={busy || (!!auto && !agreed)}
             onClick={async () => {
               setBusy(true);
               setError("");
               try {
-                await submit(run.id);
+                await submit(
+                  run.id,
+                  auto
+                    ? {
+                        dispatch: auto.dispatch,
+                        external: true,
+                        maxTasks: count,
+                        maxTurns: auto.maxTurns,
+                      }
+                    : undefined,
+                );
               } catch (e) {
                 setError((e as Error).message);
               } finally {

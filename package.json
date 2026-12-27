@@ -1,12 +1,13 @@
 {
   "name": "evalkit",
-  "version": "0.8.0",
+  "version": "1.3.0",
   "private": true,
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",
     "start": "next start --hostname 127.0.0.1",
     "test": "tsx --test tests/*.test.ts",
+    "workbuddy:doctor": "tsx scripts/workbuddy/openapi-doctor.ts",
     "typecheck": "tsc --noEmit",
     "storage:up": "node scripts/local.mjs && tsx scripts/storage.ts start",
     "storage:down": "node scripts/local.mjs down",
@@ -16,10 +17,13 @@
   },
   "dependencies": {
     "exceljs": "^4.4.0",
+    "ipaddr.js": "^2.5.0",
+    "jszip": "^3.10.2",
     "lucide-react": "^0.577.0",
     "minio": "^8.0.7",
     "next": "^16.0.0",
     "pg": "^8.23.1",
+    "protobufjs": "^8.8.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "recharts": "^3.0.0",

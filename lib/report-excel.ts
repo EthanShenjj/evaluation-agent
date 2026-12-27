@@ -1,5 +1,7 @@
+import { targetNames } from "./workbuddy/official";
 import ExcelJS from "exceljs";
 import type { ReportIndex } from "./engine";
+import { explanations, trajectoryLabels } from "./trajectory-match";
 import { caseResults, compatible } from "./experiments";
 
 export const modes = { live: "真实调用", demo: "模拟执行", import: "导入记录" };
@@ -12,6 +14,25 @@ export async function reportExcel(reports: ReportIndex[]) {
     page.columns = headers.map((header, i) => ({ header, width: widths[i] ?? 18 }));
     return page;
   };
+  const trajectory = reports.some((r) => r.stats.trajectory)
+    ? sheet(
+        "轨迹评测",
+        [
+          "实验 ID",
+          "用例 ID",
+          "尝试",
+          "轨迹结论",
+          "规则 ID",
+          "目标工具",
+          "模式",
+          "严重",
+          "规则状态",
+          "违规次数",
+          "原因",
+        ],
+        [40, 22, 10, 18, 28, 30, 12, 10, 18, 14, 46],
+      )
+    : undefined;
   const summary = sheet(
     "版本对比",
     [
@@ -104,6 +125,44 @@ export async function reportExcel(reports: ReportIndex[]) {
   );
   details.getColumn(9).numFmt = "0.0%";
   details.getColumn(16).numFmt = "0.000000";
+  const desktop = reports.some((r) => r.workbuddy)
+    ? sheet(
+        "WorkBuddy",
+        [
+          "用例",
+          "尝试",
+          "任务引用",
+          "启动方式",
+          "桌面版本（声明）",
+          "实际模型",
+          "采集范围",
+          "等待 ms",
+          "执行 ms",
+          "用量与费用",
+          "异常",
+          "工作簿核验",
+          "行数",
+          "金额（分）",
+          "文件 SHA-256",
+          "发布资格",
+          "执行环境",
+          "外部编号",
+          "证据来源",
+          "评测回合",
+          "终止原因",
+          "人工介入",
+          "发起来源",
+          "总耗时 ms",
+          "自动通过 / 计划",
+          "可判定",
+          "未知",
+        ],
+        [
+          22, 10, 26, 16, 22, 16, 18, 13, 13, 16, 28, 52, 10, 16, 72, 16, 16, 18, 24, 14, 44, 14,
+          16, 16, 20, 12, 12,
+        ],
+      )
+    : undefined;
   reports.forEach((r, i) => {
     const s = r.stats;
     const money = (n: number) => (r.mode === "live" && !n ? null : n);
@@ -125,13 +184,15 @@ export async function reportExcel(reports: ReportIndex[]) {
       s.judge?.average,
       s.judge?.errors,
       s.ms / s.total,
-      s.tokens,
+      r.workbuddy && (r.workbuddy.version === 1 || r.workbuddy.tokenCount !== r.workbuddy.total)
+        ? null
+        : s.tokens,
       s.judge?.tokens,
       money(s.cost),
       r.dataset.name,
       r.dataset.version ?? 1,
       r.k,
-      modes[r.mode],
+      r.workbuddy?.version === 2 && r.workbuddy.simulated ? "隔离模拟" : modes[r.mode],
       r.rubric?.name ?? "仅规则",
       new Date(r.time).toISOString(),
       r.id,
@@ -140,6 +201,61 @@ export async function reportExcel(reports: ReportIndex[]) {
       r.retry?.indices.length,
     ]);
     r.trials.forEach((t, j) => {
+      const p = t.workbuddy;
+      if (p)
+        desktop?.addRow([
+          t.caseId,
+          t.attempt,
+          p.ref,
+          p.version === 2 ? targetNames[p.dispatch] : "人工领取",
+          r.workbuddy?.desktopVersion,
+          "未核实",
+          p.coverage,
+          p.waitMs,
+          t.ms,
+          p.usage === "reported" ? "已提供 Token，费用未知" : "未提供",
+          p.problem,
+          p.artifact ? (p.artifact.valid ? "通过" : p.artifact.reason) : null,
+          p.artifact?.rows,
+          p.artifact?.amount,
+          p.artifact?.sha256,
+          "不可放行",
+          ...(p.version === 2
+            ? [
+                p.simulated ? "模拟" : "官方",
+                p.remote,
+                p.evidence,
+                p.turns.length,
+                p.turns.map((t) => t.stop).join(" / "),
+                p.assisted ? "是" : "否",
+                p.trigger,
+                p.elapsed,
+                ...(r.workbuddy?.version === 2
+                  ? [
+                      r.workbuddy.automaticPassed + " / " + r.workbuddy.total,
+                      r.workbuddy.decidable,
+                      r.workbuddy.unknown,
+                    ]
+                  : []),
+              ]
+            : []),
+        ]);
+      const tr = t.trajectory;
+      if (tr)
+        for (const c of tr.checks)
+          trajectory?.addRow([
+            r.id,
+            t.caseId,
+            t.attempt,
+            trajectoryLabels[tr.state],
+            c.ruleId,
+            c.tool,
+            c.mode,
+            c.critical ? "是" : "否",
+            trajectoryLabels[c.state],
+            c.violationCount,
+            explanations[c.code],
+          ]);
       const row = details.addRow([
         "#" + (i + 1),
         r.agent.name,
@@ -156,7 +272,7 @@ export async function reportExcel(reports: ReportIndex[]) {
           : null,
         t.judge?.error,
         t.ms,
-        t.tokens,
+        t.workbuddy && t.workbuddy.usage !== "reported" ? null : t.tokens,
         t.judge?.tokens,
         money(t.cost),
         t.tools.join(" → "),

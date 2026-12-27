@@ -19,7 +19,12 @@ import {
   Download,
   HardDrive,
   Cable,
+  Activity,
+  Terminal,
 } from "lucide-react";
+import { MonitorHub } from "./issues";
+import { Monitor, traceHash } from "./monitor";
+import { TraceSetup } from "./trace-setup";
 import { PlanHistory } from "./plan-history";
 import { useSchedules, PlanList, Inbox, ExperimentTabs, type ExperimentTab } from "./plans";
 import type { Plan, Policy } from "../lib/planning";
@@ -31,11 +36,13 @@ import { Dashboard } from "./dashboard";
 import { NewForm, type FormKind } from "./forms";
 import { StorageManager } from "./storage";
 import { Report } from "./report";
+import { Gates, gateHash } from "./gates";
+import type { Seed } from "./gate-policy";
 import { Comparison } from "./comparison";
 import { Experiments, batchIds } from "./experiments";
 import { Retry } from "./progress";
 import { Queue, useJobFeed } from "./queue";
-import { compatible, finished, type Job, type JobAction } from "../lib/experiments";
+import { compatible, needsAttention, type Job, type JobAction } from "../lib/experiments";
 import { AgentName, Empty, Modal, Select } from "./shared";
 
 const nav = [
@@ -47,7 +54,9 @@ const nav = [
   ["评分器", ListChecks],
   ["模型连接", Cable],
   ["存储管理", HardDrive],
+  ["运行监控", Activity],
 ] as const;
+const monitorPage = 8;
 const graders = [
   [
     "安全与权限",
@@ -122,7 +131,13 @@ function Agents({ work }: { work: Workspace }) {
 }
 export default function Page() {
   const [space, setSpace] = useState("");
-  useEffect(() => setSpace(localStorage.getItem("evalkit") === "local" ? "local" : "demo"), []);
+  useEffect(() => {
+    const linked = /^#(?:traces|issues|quality)\/(local|demo)(?:\/|$)/.exec(location.hash);
+    setSpace(
+      linked?.[1] ??
+        (gateHash("local") || localStorage.getItem("evalkit") === "local" ? "local" : "demo"),
+    );
+  }, []);
   return space ? (
     <App
       key={space}
@@ -140,14 +155,32 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
   );
   const [newRubric, setNewRubric] = useState<string>();
   const [work, setWork] = useState<Workspace>(),
-    [page, setPage] = useState(calibration !== undefined ? 5 : 0),
+    [page, setPage] = useState(
+      calibration !== undefined
+        ? 5
+        : traceHash(space) !== undefined ||
+            location.hash.startsWith("#issues/" + space) ||
+            location.hash.startsWith("#quality/" + space)
+          ? monitorPage
+          : gateHash(space)
+            ? 1
+            : 0,
+    ),
     [days, setDays] = useState(7);
+  const [setup, setSetup] = useState(false);
   const [comparison, setComparison] = useState<ReportIndex[]>([]);
   const [retry, setRetry] = useState<ReportIndex>();
-  const [tab, setTab] = useState<ExperimentTab>("runs");
+  const [tab, setTab] = useState<ExperimentTab>(() => (gateHash(space) ? "gates" : "runs"));
   const [draft, setDraft] = useState<Plan | "new">();
   const [snapshot, setSnapshot] = useState<Dataset>();
-  const plans = useSchedules(space, page === 1 && tab !== "runs");
+  const plans = useSchedules(space, page === 1 && (tab === "plans" || tab === "notices"));
+  const [seed, setSeed] = useState<Seed>();
+  const [initialIndex, setInitialIndex] = useState<number>();
+  function previewGate(candidate: ReportIndex, base?: ReportIndex) {
+    go(1);
+    setSeed({ candidate, base });
+    setTab("gates");
+  }
   const [historyId, setHistoryId] = useState<string>();
   const selectedPlan = plans.data.plans.find((p) => p.id === historyId);
   const [query, setQuery] = useState(""),
@@ -169,9 +202,9 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
   }, [space]);
   const [follow, watch] = useState<{ id: string; replace?: string; comparison: string[] }>();
   const feed = useJobFeed(space, follow?.id);
-  const activeCount = feed.list.filter((j) => !finished(j)).length;
+  const activeCount = feed.list.filter(needsAttention).length;
   const requestId = useRef(0);
-  async function open(id: string) {
+  async function open(id: string, index?: number) {
     watch(undefined);
     const n = ++requestId.current;
     setError("");
@@ -179,6 +212,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
     try {
       const next = await read(id);
       if (n === requestId.current) {
+        setInitialIndex(index);
         setRun(next);
         window.scrollTo(0, 0);
       }
@@ -197,7 +231,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
       const reports = await Promise.all(ids.map(read));
       if (n !== requestId.current) return;
       if (!reports.every((r) => compatible(reports[0], r))) throw Error("实验条件不同，无法对比");
-      setPage(1);
+      if (page !== monitorPage) setPage(1);
       setRun(undefined);
       setComparison(reports);
       window.scrollTo(0, 0);
@@ -207,7 +241,14 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
       if (n === requestId.current) setLoading(false);
     }
   }
+  function showIssue(id: string) {
+    go(monitorPage);
+    history.replaceState(history.state, "", "#issues/" + space + "/" + id);
+  }
   function go(p: number) {
+    if (/^#(issues|traces|quality)\//.test(location.hash))
+      history.replaceState(history.state, "", location.pathname + location.search);
+    setSeed(undefined);
     setCalibration(undefined);
     setNewRubric(undefined);
     setHistoryId(undefined);
@@ -363,22 +404,25 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
           <ChevronsUpDown size={15} />
         </div>
         <nav>
-          {nav.map(([label, Icon], i) => (
-            <div key={label}>
-              {(i === 0 || i === 3) && (
-                <div className="group">{i === 0 ? "工作台" : "资产管理"}</div>
-              )}
-              <button onClick={() => go(i)} className={(report ? 1 : page) === i ? "active" : ""}>
-                <Icon size={18} />
-                {label}
-                {i === 1 && activeCount > 0 && (
-                  <span aria-hidden className="queue-count">
-                    {activeCount}
-                  </span>
+          {[0, 1, 2, monitorPage, 3, 4, 5, 6, 7].map((i) => {
+            const [label, Icon] = nav[i];
+            return (
+              <div key={label}>
+                {(i === 0 || i === 3) && (
+                  <div className="group">{i === 0 ? "工作台" : "资产管理"}</div>
                 )}
-              </button>
-            </div>
-          ))}
+                <button onClick={() => go(i)} className={(report ? 1 : page) === i ? "active" : ""}>
+                  <Icon size={18} />
+                  {label}
+                  {i === 1 && activeCount > 0 && (
+                    <span aria-hidden className="queue-count">
+                      {activeCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+            );
+          })}
         </nav>
         <div className="side-foot" title="本机 PostgreSQL 保存评测结果，RustFS 保存执行详情">
           <HardDrive size={16} />
@@ -435,11 +479,18 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
                   </Select>
                 )}
                 {page <= 1 &&
+                  tab !== "gates" &&
                   (work.agents.length
                     ? add("run", page === 1 && tab === "plans" ? "新建计划" : "新建实验")
                     : add("agent", "添加 Agent 版本"))}
                 {page === 3 && add("agent", "添加 Agent 版本")}
                 {page === 4 && add("dataset", "新建评测集")}
+                {page === monitorPage && !comparison.length && !run && (
+                  <button className="primary" onClick={() => setSetup(true)}>
+                    <Terminal size={16} />
+                    接入 Agent
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -455,6 +506,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
                 select={(t) => {
                   watch(undefined);
                   setHistoryId(undefined);
+                  setSeed(undefined);
                   setTab(t);
                 }}
                 data={plans.data}
@@ -482,12 +534,29 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
               />
             </>
           )}
+          {work && page === 1 && tab === "gates" && (
+            <div style={{ minWidth: 0 }} hidden={!!run || !!comparison.length || loading}>
+              <Gates
+                key={seed?.candidate?.id ?? "gates"}
+                space={space}
+                work={work}
+                inspect={open}
+                compare={compare}
+                control={control}
+                seed={seed}
+              />
+            </div>
+          )}
           {(!work || loading) && !error && <Empty text="正在读取实验…" />}
           {work &&
             !loading &&
             (run ? (
               <Report
+                space={space}
+                showIssue={showIssue}
                 key={run.id}
+                previewGate={() => previewGate(run)}
+                initialIndex={initialIndex}
                 run={run}
                 calibrate={() => {
                   go(5);
@@ -551,7 +620,9 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
               />
             ) : comparison.length ? (
               <Comparison
+                backLabel={page === monitorPage ? "返回线上问题" : undefined}
                 reports={comparison}
+                previewGate={(candidate) => previewGate(candidate, comparison[0])}
                 back={() => setComparison([])}
                 open={open}
                 retry={setRetry}
@@ -564,7 +635,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
               />
             ) : page === 0 ? (
               <Dashboard days={days} runs={work.runs} open={open} more={() => go(1)} />
-            ) : page === 1 && tab === "plans" ? (
+            ) : page === 1 && tab === "gates" ? null : page === 1 && tab === "plans" ? (
               selectedPlan ? (
                 <PlanHistory
                   key={selectedPlan.id}
@@ -601,10 +672,34 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
               />
             ) : page === 2 ? (
               <Empty text="完成实验后即可查看执行轨迹" />
+            ) : page === monitorPage ? (
+              <MonitorHub
+                key={space}
+                space={space}
+                work={work}
+                actions={{
+                  inspect: open,
+                  compare,
+                  control,
+                  manage: (tab, preset) => {
+                    go(1);
+                    setTab(tab);
+                    if (preset) setSeed({ preset });
+                  },
+                }}
+                refresh={() =>
+                  api(space)
+                    .then(setWork)
+                    .catch((e) => setError(e.message))
+                }
+              >
+                <Monitor space={space} setup={() => setSetup(true)} />
+              </MonitorHub>
             ) : page === 7 ? (
               <StorageManager space={space} open={open} />
             ) : page === 6 ? (
               <Connections
+                local={space === "local"}
                 work={work}
                 {...settings}
                 test={(id) => api(space, undefined, { type: "probe", id })}
@@ -663,18 +758,25 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
                 )}
               </>
             ) : page === 4 ? (
-              <Datasets key={work.datasets[0]?.id} datasets={work.datasets} submit={submit} />
+              <Datasets
+                space={space}
+                showIssue={showIssue}
+                key={work.datasets[0]?.id}
+                datasets={work.datasets}
+                submit={submit}
+              />
             ) : (
               <Agents work={work} />
             ))}
         </div>
       </main>
+      {setup && <TraceSetup space={space} close={() => setSetup(false)} />}
       {retry && work && (
         <Retry
           run={retry}
           work={work}
           close={() => setRetry(undefined)}
-          submit={(id) => submit({ type: "retry", id })}
+          submit={(id, automation) => submit({ type: "retry", id, automation })}
         />
       )}
       {form && work && (
@@ -701,6 +803,11 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
             <p>
               在模型连接中保存接口和 API Key。在 Agent 管理中新增版本并选择连接。可接入独立 HTTP
               Agent，或使用对话模型和提示词直接生成回答。实验也支持导入已有记录。
+            </p>
+            <h3>采集 Agent 运行</h3>
+            <p>
+              在「运行监控」点击「接入 Agent」，选择 LangGraph、OpenAI Agents SDK、Dify 工作流、自研
+              Python 或 OTLP。点击任务名可实时查看执行步骤、耗时和异常。运行记录与评测实验分开保存。
             </p>
             <h3>维护评测用例</h3>
             <p>

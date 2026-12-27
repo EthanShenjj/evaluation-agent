@@ -1,12 +1,20 @@
+import { targetNames } from "../lib/workbuddy/official";
+import { DesktopDetail } from "./workbuddy";
+import { trajectoryGroups, trajectoryChange, verdictRatio } from "../lib/trajectory-stats";
+import { TrajectoryDetail, TrajectoryOverview } from "./trajectory-detail";
+import { trajectoryLabels, explanations } from "../lib/trajectory-match";
+import { Origin, useSources } from "./issues";
 import { compatible } from "../lib/experiments";
 import { ExportExcel, RetryButton } from "./comparison";
 import { comparisons } from "../lib/engine";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Star, ArrowLeft, Download, Copy, GitCompareArrows } from "lucide-react";
 import type { ReportIndex, Run, Stats, Summary, Trial } from "../lib/engine";
 import { Empty, Modal, SearchBox, Select, download, pct, stamp, num, AgentName } from "./shared";
 
 type Props = {
+  space: string;
+  showIssue: (id: string) => void;
   run: ReportIndex;
   list: Summary[];
   read: (id: string) => Promise<ReportIndex>;
@@ -15,6 +23,8 @@ type Props = {
   back: () => void;
   copy: () => void;
   calibrate: () => void;
+  previewGate: () => void;
+  initialIndex?: number;
   retry: (r: ReportIndex) => void;
   batch?: () => void;
   pin: (index: number, pinned: boolean) => Promise<void>;
@@ -58,11 +68,20 @@ function Inspect({
       <div className="stack">
         <div className="row">
           <Verdict trial={t} />
-          {t.checks.length > 0 && <span>规则得分 {pct(t.score, 1)}</span>}
+          {t.checks.length > 0 && (
+            <span>
+              {t.trajectory ? "原规则得分" : "规则得分"} {pct(t.score, 1)}
+            </span>
+          )}
           <span>{t.ms} ms</span>
-          <span>{num(t.tokens)} Tokens</span>
+          <span>
+            {t.workbuddy && t.workbuddy.usage !== "reported"
+              ? "Token 未提供"
+              : num(t.tokens) + " Tokens"}
+          </span>
           <span>{run.mode === "live" && !t.cost ? "费用未上报" : "$" + t.cost.toFixed(5)}</span>
         </div>
+        {t.workbuddy && <DesktopDetail proof={t.workbuddy} />}
         <div className="between">
           <small>
             {meta.archived ? "Trace 已归档" : "Trace 在线"} ·{" "}
@@ -165,6 +184,23 @@ function Inspect({
             </div>
           </>
         )}
+        {t.trajectory && (
+          <TrajectoryDetail
+            result={t.trajectory}
+            config={c.trajectory}
+            calls={t.trace.map((x, i) => ({
+              id: x.evidence?.id ?? "#" + (i + 1),
+              tool: x.tool,
+              start: x.evidence?.startMs,
+              end: x.evidence?.endMs,
+              status: x.ok ? "成功" : "失败",
+            }))}
+          />
+        )}
+        {t.trajectory &&
+          t.trace.some(
+            (x, i) => !x.ok && t.trace.slice(i + 1).some((y) => y.tool === x.tool && y.ok),
+          ) && <p className="notice">重试后恢复。早期调用失败仍影响本次执行结果。</p>}
         <h3>工具调用 · {t.trace.length}</h3>
         {t.trace.map((step, i) => (
           <details key={i}>
@@ -245,6 +281,17 @@ function reportMetrics(run: ReportIndex): typeof metrics {
   const rows = metrics.slice();
   if (run.mode === "live" && !run.stats.cost)
     rows[7] = ["Agent 上报成本", (s) => (s.cost ? "$" + s.cost.toFixed(4) : "—")];
+  if (run.stats.trajectory)
+    rows.push(
+      [
+        "轨迹通过率",
+        (s) =>
+          s.trajectory
+            ? verdictRatio(s.trajectory.pass, s.trajectory.pass + s.trajectory.fail)
+            : "—",
+      ],
+      ["含轨迹缺证次数", (s) => String(s.trajectory?.gaps ?? 0)],
+    );
   return rows;
 }
 function Compare({ base, run }: { base: ReportIndex; run: ReportIndex }) {
@@ -280,6 +327,21 @@ function Compare({ base, run }: { base: ReportIndex; run: ReportIndex }) {
               <td>{judgeScore(run.stats.judge?.average)}</td>
             </tr>
           )}
+          {run.trials.map((t, i) => {
+            const old = base.trials[i],
+              change = trajectoryChange(old?.trajectory, t.trajectory);
+            return change && old.trajectory && t.trajectory ? (
+              <tr key={"tr" + i}>
+                <td>
+                  {t.caseId} · 第 {t.attempt} 次
+                </td>
+                <td>{trajectoryLabels[old.trajectory.state]}</td>
+                <td>
+                  {trajectoryLabels[t.trajectory.state]} · {change}
+                </td>
+              </tr>
+            ) : null;
+          })}
           {diff.map((d) => (
             <tr key={d.id}>
               <td>{d.id}</td>
@@ -296,11 +358,15 @@ function Compare({ base, run }: { base: ReportIndex; run: ReportIndex }) {
   );
 }
 export function Report({
+  space,
+  showIssue,
   run,
   list,
   back,
   copy,
   calibrate,
+  previewGate,
+  initialIndex,
   retry,
   batch,
   pin,
@@ -311,9 +377,10 @@ export function Report({
   traces,
   switchRun,
 }: Props) {
+  const sources = useSources(space, run.dataset.id);
   const [query, setQuery] = useState(""),
     [filter, setFilter] = useState("all"),
-    [index, inspect] = useState<number>();
+    [index, inspect] = useState<number | undefined>(initialIndex);
   const [compare, setCompare] = useState(false),
     [base, setBase] = useState<ReportIndex>(),
     [error, setError] = useState("");
@@ -360,20 +427,43 @@ export function Report({
       active = false;
     };
   }, [compare, compareId, read]);
+  const groups = useMemo(() => trajectoryGroups(run), [run]);
+  const group = filter.startsWith("trajectory-rule-")
+    ? groups[Number(filter.slice("trajectory-rule-".length))]
+    : undefined;
   const rows = run.trials
     .map((t, i) => ({ t, i, c: run.dataset.cases[Math.floor(i / run.k)] }))
     .filter(
-      ({ t, c }) =>
+      ({ t, c, i }) =>
         (filter === "all" ||
+          group?.indices.has(i) ||
+          (filter === "trajectory-fail" && !!t.trajectory?.failed) ||
+          (filter === "trajectory-gaps" && !!t.trajectory?.gaps) ||
+          (filter === "trajectory-missed" &&
+            !!t.trajectory?.failed &&
+            t.hasChecks &&
+            t.score === 1) ||
           (filter === "archived" && t.archived) ||
           (filter === "pinned" && t.pinned) ||
           (filter === "review" && t.review) ||
           (filter === "fail" && !t.passed) ||
           (filter === "pass" && t.passed)) &&
-        [t.caseId, c.input, t.reason, ...t.tools]
-          .join(" ")
-          .toLowerCase()
-          .includes(query.toLowerCase()),
+        (!query ||
+          [
+            t.caseId,
+            c.input,
+            t.reason,
+            ...t.tools,
+            ...(t.trajectory?.checks.flatMap((x) => [
+              x.ruleId,
+              x.tool,
+              x.code,
+              explanations[x.code],
+            ]) ?? []),
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(query.toLowerCase())),
     );
   return (
     <>
@@ -393,7 +483,17 @@ export function Report({
                 setExporting(true);
                 setDownloadError("");
                 try {
-                  download(await full(), run.name);
+                  const raw = await full();
+                  download(
+                    {
+                      ...raw,
+                      trials: raw.trials.map((t) => ({
+                        ...t,
+                        trace: t.trace.map(({ evidence, ...step }) => step),
+                      })),
+                    },
+                    run.name,
+                  );
                 } catch (e) {
                   setDownloadError((e as Error).message);
                 } finally {
@@ -408,6 +508,7 @@ export function Report({
               <GitCompareArrows size={15} />
               {compare ? "关闭对比" : "对比实验"}
             </button>
+            <button onClick={previewGate}>试算门禁</button>
             <button className="primary" onClick={copy}>
               <Copy size={15} />
               复测
@@ -444,9 +545,15 @@ export function Report({
             {run.mode === "demo"
               ? "模拟数据"
               : run.mode === "live"
-                ? "真实调用 · " + run.source?.name
+                ? (run.workbuddy?.version === 2 && run.workbuddy.simulated
+                    ? "隔离模拟 · "
+                    : "真实调用 · ") + run.source?.name
                 : "导入记录"}
-            　{stamp(run.time)}　{num(run.stats.tokens)} Tokens
+            　{stamp(run.time)}　
+            {run.workbuddy &&
+            (run.workbuddy.version !== 2 || run.workbuddy.tokenCount !== run.workbuddy.total)
+              ? "Token 未完整提供"
+              : num(run.stats.tokens) + " Tokens"}
           </div>
           {run.rubric && (
             <>
@@ -489,6 +596,59 @@ export function Report({
               Agent，未上报的用量不计入，实际账单以服务方为准。
             </p>
           )}
+        </section>
+      )}
+      {run.workbuddy?.version === 2 && (
+        <div className="wb wb-panel">
+          <b>
+            WorkBuddy · {targetNames[run.workbuddy.dispatch]} ·{" "}
+            {run.workbuddy.simulated ? "隔离模拟" : "官方接口"} · 不具备发布资格
+          </b>
+          <p>
+            计划 {run.workbuddy.total} 次 · 自动完成 {run.workbuddy.completed} · 可判定{" "}
+            {run.workbuddy.decidable} · 通过 {run.workbuddy.passed} · 人工介入{" "}
+            {run.workbuddy.interventions} · 未知 {run.workbuddy.unknown}
+          </p>
+          <p>
+            全程自动通过 {run.workbuddy.automaticPassed}/{run.workbuddy.total} ·{" "}
+            {run.workbuddy.turns} 个评测回合 · Token 覆盖 {run.workbuddy.tokenCount}/
+            {run.workbuddy.total} · 初始化用量、费用及实际模型未知
+          </p>
+        </div>
+      )}
+      {run.workbuddy?.version === 1 && (
+        <div className="wb wb-panel">
+          <b>WorkBuddy {run.workbuddy.desktopVersion} · 人工领取 · 不具备发布资格</b>
+          <p>
+            可判定 {run.workbuddy.decidable}/{run.workbuddy.total}　可判定任务通过率{" "}
+            {run.workbuddy.decidable
+              ? pct(run.workbuddy.passed / run.workbuddy.decidable, 1)
+              : "暂无"}
+            　仅覆盖约定工具和产物，原生会话与实际模型未知。耗时从领取到提交，费用未提供。
+          </p>
+        </div>
+      )}
+      {run.stats.trajectory && (
+        <section className="panel">
+          <h2>轨迹评测</h2>
+          <TrajectoryOverview data={run.stats.trajectory} />
+          <div className="tr-actions">
+            {groups.map((g, i) => (
+              <button
+                type="button"
+                key={i}
+                disabled={!g.fail}
+                onClick={() => {
+                  setPage(0);
+                  setFilter("trajectory-rule-" + i);
+                  setQuery("");
+                }}
+              >
+                {g.label} · {g.fail} / {g.known} 违规
+                {g.hits > g.fail && " · 命中 " + g.hits + " 次"}
+              </button>
+            ))}
+          </div>
         </section>
       )}
       {downloadError && <div className="error">{downloadError}</div>}
@@ -539,6 +699,21 @@ export function Report({
               <option value="fail">失败</option>
               <option value="review">已复核</option>
               <option value="pinned">已标记重要</option>
+              {run.stats.trajectory && (
+                <>
+                  <option value="trajectory-fail">轨迹违规</option>
+                  <option value="trajectory-gaps">轨迹证据不足</option>
+                  <option value="trajectory-missed">结果合格但轨迹违规</option>
+                </>
+              )}
+              {groups.map(
+                (g, i) =>
+                  g.fail > 0 && (
+                    <option key={i} value={"trajectory-rule-" + i}>
+                      违规 · {g.label}
+                    </option>
+                  ),
+              )}
               <option value="archived">Trace 已归档</option>
             </Select>
           </div>
@@ -570,6 +745,7 @@ export function Report({
                   <tr key={i} onClick={() => inspect(i)} className="click">
                     <td>
                       <button className="link violet">{t.caseId}</button>
+                      <Origin refs={sources.data} caseId={t.caseId} show={showIssue} />
                     </td>
                     <td className="clip" title={c.input}>
                       {c.input}
@@ -585,6 +761,12 @@ export function Report({
                     </td>
                     <td>
                       <Verdict trial={t} />
+                      {t.trajectory && (
+                        <small className="tr-row">
+                          轨迹{trajectoryLabels[t.trajectory.state]} · {t.trajectory.passed}/
+                          {t.trajectory.passed + t.trajectory.failed} {t.trajectory.first}
+                        </small>
+                      )}
                     </td>
                     <td>{t.hasChecks ? pct(t.score, 1) : "—"}</td>
                     {run.rubric && (

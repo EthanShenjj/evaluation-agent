@@ -190,6 +190,8 @@ export async function mutate(
     return { ok: true };
   }
   if (a.type === "connection") {
+    if (a.data.protocol === "workbuddy" && (a.apiKey || p.space !== "local"))
+      throw Error("WorkBuddy 仅支持本地项目，请使用专属授权或配对");
     if (state.connections.some((c) => c.name === a.data.name)) throw Error("连接名称已存在");
     const entry = { ...a.data, id, hasKey: !!a.apiKey };
     await transaction(async (db) => {
@@ -198,6 +200,7 @@ export async function mutate(
     });
   } else if (a.type === "credential") {
     const entry = connection(a.id);
+    if (entry.protocol === "workbuddy") throw Error("请使用 WorkBuddy 授权或配对");
     entry.hasKey = !!a.apiKey;
     await transaction(async (db) => {
       await db.query(
@@ -218,7 +221,7 @@ export async function mutate(
     await reviseDataset(projectId, a.id, id, a.data);
   } else if (a.type === "dataset") {
     if (state.datasets.some((x) => x.name === a.data.name)) throw Error("请为评测集使用新名称");
-    await addAsset(storage().db, projectId, "datasets", { id, ...a.data });
+    await reviseDataset(projectId, null, id, a.data);
   } else {
   }
   return { state: await workspace(projectId), id };
