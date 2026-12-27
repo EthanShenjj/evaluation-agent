@@ -50,6 +50,7 @@ export async function prepare(
   db?: PoolClient,
   entry: "other" | "manual" | "worker" | "schedule" = "other",
   frozenSpec?: AutoSpec,
+  expertOnly = false,
 ) {
   const state = await workspace(p.id, db);
   let previous: Run | undefined;
@@ -77,7 +78,10 @@ export async function prepare(
     throw Error("模拟执行仅在示例项目中提供，不调用 Judge");
   const rubric = state.rubrics.find((r) => r.id === rubricId);
   if (rubricId && !rubric) throw Error("找不到评分标准");
-  if (!rubric && dataset.cases.some(needsJudge))
+  if (
+    !rubric &&
+    dataset.cases.some((c) => needsJudge(c) && (!expertOnly || c.judgeThreshold != null))
+  )
     throw Error("开放式用例或指定及格线时必须选择 LLM Judge 评分标准");
   function client(id?: string) {
     const config = state.connections.find((c) => c.id === id);
@@ -186,6 +190,10 @@ export async function prepare(
         trials[i] = grade(c, record);
       }
       const t = trials[i];
+      if (expertOnly && needsJudge(c) && !t.reason) {
+        // An open answer without a machine judge must not count as an automatic pass.
+        trials[i] = { ...t, passed: false, reason: "需专家判定" };
+      }
       if (reviewer && rubric && !t.error) {
         await reviewing();
         const verdict =

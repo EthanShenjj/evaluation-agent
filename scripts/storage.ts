@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Workspace, Run } from "../lib/engine";
 import { getSecret } from "../lib/vault";
+import { verifyExpertTasks } from "../lib/expert-tasks";
 import {
   initialize,
   datasetById,
@@ -131,7 +132,10 @@ async function verify(p: Project, original: ReturnType<typeof legacy>) {
    OR (s.result_id IS NULL AND NOT s.cleaned AND s.decision->>'selected'='true'))::int bad
    FROM ek_quality_samples s LEFT JOIN ek_quality_results r ON r.space=s.space AND r.id=s.result_id WHERE s.space=$1`,[p.id]);
   if(quality.bad)throw Error("在线质量当前结果与来源修订不一致");
+  const expert = await verifyExpertTasks(p.id);
   console.log(p.space, {
+    expertTasks: expert.total,
+    expertSets: expert.sets,
     quality:quality.n,
     issues:issues.rows[0].total,
     gates: gates.rows[0].total,

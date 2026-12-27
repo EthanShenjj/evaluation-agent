@@ -1,4 +1,20 @@
-# EvalKit 技术说明 · v1.3
+# EvalKit 技术说明 · v1.4
+
+## 专家评测
+
+沿用同源、本机的 `/api/evals?space=local` 或 `space=demo`。提交手动实验时，`enqueue` 可携带顶层 `expert` 配置，包含 `mode`、`standardId`、`reviewers`、可选的 `arbiter`、`sample` 与 `count`。服务端在入队及写入报告时分别验证分配。报告和对应任务在同一个数据库事务中发布。独立标准不随 Judge 或用例的修改而变更。见[配置与统计](../lib/expert.ts)和[队列](../lib/jobs.ts)。
+
+| 操作 | 参数与限制 |
+| --- | --- |
+| GET `expertBoard`、`expertProgress` | 作为 `view` 传入。后者按 `runId` 查询，进度统计不返回评审码和个人答案 |
+| POST `expertPerson`、`expertRotate`、`expertStandard` | 作为 `type` 传入。生成个人码只返回一次，修订标准必须指定当前最新版本的 `previous` |
+| POST `expertCreate`、`expertCancel` | 绑定原报告及样本索引。取消只适用于未结束的任务 |
+| POST `expertInbox`、`expertItem`、`expertVote` | 请求体携带 `key`。服务端解析成员身份，按角色和进度返回下一条。提交时校验 `position`、`revision`、维度与理由，进度冲突返回 409 |
+| GET `expertAnalysis`、POST `expertFreeze` | 只接受已结束且未取消的任务。分析按任务 `id` 查询。保存校准集后，可通过 `compare` 指定对比报告 ID |
+
+[评审服务](../lib/expert-desk.ts)依次锁定凭据和任务行，写入草稿或终票，满足条件后在同一事务内完成状态迁移。盲评只读取题面、参考要求、输出和工具证据。仲裁额外读取不带成员信息的终票。管理端仍采用本机信任模型，独立入口不构成企业权限边界。
+
+[分析服务](../lib/expert-store.ts)从固定版本的资产与已提交票计算结果。校准集关联不可再提交的任务，复用归档读取路径。跨报告对比要求评测集版本及 k 一致，逐条校验用例、尝试序号、输出、轨迹、采集元数据和执行错误。比较只读取已有评分。显式发起重评时使用导入实验的字段白名单，排除旧结论和评审信息。统计口径详见[操作指南](./expert-evaluation.md)。
 
 ## 轨迹评测
 
@@ -424,7 +440,7 @@ webhook 最多 2048 字符，支持 HTTPS 或本机回环 HTTP，不接受用户
 
 | 字段 | 约束与处理 |
 | --- | --- |
-| expected | 单层对象，文本、数字、布尔、null。空对象要求有非空 reference，且实验启用 Judge |
+| expected | 单层对象，文本、数字、布尔、null。空对象要求有非空 reference，且实验启用 Judge 或使用专家评测 |
 | operators | 可选。键必须对应预期字段。eq 等于、neq 不等于、contains 文本包含、gt 大于、gte 大于等于、lt 小于、lte 小于等于。默认 eq |
 | required、forbidden | 各不超过 30 个工具名。工具名组内唯一，两组不相交 |
 | reference | 可选，最多 8000 字符。启用 Judge 时发送给评审模型 |

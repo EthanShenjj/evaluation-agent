@@ -48,6 +48,7 @@ async function testBrowser() {
       "trajectory",
       "workbuddy",
       "workbuddy_auto",
+      "experts",
     ];
     const flags: Record<string, string> = { background: "--queue", schedules: "--plans" };
     const selected = suites.find((name) => process.argv.includes(flags[name] ?? "--" + name));

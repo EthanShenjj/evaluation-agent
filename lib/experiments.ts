@@ -25,7 +25,7 @@ export function compatible(a: Summary, b: Summary) {
 }
 
 export function canRetry(run: Summary, t: Pick<TrialRow, "passed" | "error" | "judge">) {
-  if (t.passed) return false;
+  if (t.passed || (run.expert?.mode === "expert" && run.stats.failures["需专家判定"])) return false;
   return run.mode !== "import" || (!!run.rubric && !t.error && !!t.judge?.error);
 }
 
@@ -83,6 +83,7 @@ export type DesktopProgress = {
   note?: string;
 };
 export type JobInfo = {
+  expert?: import("./expert").Assignment;
   automation?: import("./workbuddy/official").AutoSpec;
   planRevision?: number;
   desktop?: DesktopProgress;

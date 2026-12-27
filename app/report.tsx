@@ -11,6 +11,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Star, ArrowLeft, Download, Copy, GitCompareArrows } from "lucide-react";
 import type { ReportIndex, Run, Stats, Summary, Trial } from "../lib/engine";
 import { Empty, Modal, SearchBox, Select, download, pct, stamp, num, AgentName } from "./shared";
+import type { TaskHead } from "../lib/expert";
+import { useRead } from "./requests";
 
 type Props = {
   space: string;
@@ -26,12 +28,52 @@ type Props = {
   previewGate: () => void;
   initialIndex?: number;
   retry: (r: ReportIndex) => void;
+  expert: (taskId?: string, analysis?: boolean) => void;
   batch?: () => void;
   pin: (index: number, pinned: boolean) => Promise<void>;
   review: (index: number, decision: string, note: string) => Promise<void>;
   traces?: boolean;
   switchRun?: (id: string) => void;
 };
+const pollTasks = (tasks: TaskHead[]) =>
+  tasks.some((t) => t.state === "blind" || t.state === "arbitration") ? 15000 : 0;
+function ReportExperts({ run, space, expert }: Pick<Props, "run" | "space" | "expert">) {
+  const { data, status } = useRead<TaskHead[]>(
+    space,
+    "&view=expertProgress&runId=" + encodeURIComponent(run.id),
+    pollTasks,
+  );
+  return (
+    <>
+      {run.expert && (
+        <p className="notice">
+          本报告展示自动检查结果。{run.expert.mode === "expert" ? "专家" : "混合"}
+          评测的进度与最终结论单独记录。
+        </p>
+      )}
+      {data?.map((t) => (
+        <div className="row" key={t.id}>
+          <b>{t.name}</b>
+          <span>
+            {t.state === "blind"
+              ? "盲评 " + t.submitted + " / " + t.total * t.reviewers.length
+              : t.state === "arbitration"
+                ? "仲裁 " + t.resolved + " / " + t.disputed
+                : t.state === "complete"
+                  ? "已完成 · " + t.total + " 条"
+                  : "已取消"}
+          </span>
+          {t.state !== "cancelled" && (
+            <button onClick={() => expert(t.id, t.state === "complete")}>
+              {t.state === "complete" ? "查看专家结论" : "查看专家任务"}
+            </button>
+          )}
+        </div>
+      ))}
+      {!data && status && <div>{status}</div>}
+    </>
+  );
+}
 function result(value: unknown) {
   return value === undefined
     ? "缺失"
@@ -358,6 +400,7 @@ function Compare({ base, run }: { base: ReportIndex; run: ReportIndex }) {
   );
 }
 export function Report({
+  expert,
   space,
   showIssue,
   run,
@@ -539,7 +582,9 @@ export function Report({
           {run.mode === "import" && run.stats.passed < run.stats.total && (
             <p>导入记录仅支持重试异常评审。要修正原始执行结果，请点击复测并重新导入。</p>
           )}
+          <ReportExperts space={space} run={run} expert={expert} />
           <div className="row">
+            <button onClick={() => expert()}>发起专家评测</button>
             <AgentName agent={run.agent} />
             {run.dataset.name} v{run.dataset.version ?? 1} · {run.stats.count} 条 × {run.k} 次　
             {run.mode === "demo"

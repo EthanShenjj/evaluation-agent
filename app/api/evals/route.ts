@@ -1,3 +1,5 @@
+import { expertActions, expertCommand, expertQuery } from "../../../lib/expert-store";
+import { ExpertConflict } from "../../../lib/expert-tasks";
 import {
   qualityActions,
   qualityQuery,
@@ -39,6 +41,7 @@ import { AutoError } from "../../../lib/workbuddy/official";
 function failure(e: unknown) {
   if (e instanceof AutoError) return { error: e.message, status: 409 };
   if (
+    e instanceof ExpertConflict ||
     e instanceof QualityConflict ||
     e instanceof IssueConflict ||
     e instanceof GateConflict ||
@@ -81,6 +84,8 @@ const forbidden = () => Response.json({ error: "仅接受本机同源请求" }, 
 export function GET(req: Request) {
   if (!local(req)) return forbidden();
   const p = new URL(req.url).searchParams;
+  if (p.get("view")?.startsWith("expert"))
+    return respond(async () => expertQuery(await openProject(p.get("space")), p));
   if (p.get("view")?.startsWith("quality"))
     return respond(async () => qualityQuery(await openProject(p.get("space")), p));
   if (p.get("view") === "issueCoverage")
@@ -129,6 +134,8 @@ export async function POST(req: Request) {
     return Response.json({ error: "JSON 格式错误" }, { status: 400 });
   }
   const space = new URL(req.url).searchParams.get("space");
+  if (expertActions.includes(body?.type))
+    return respond(async () => expertCommand(await openProject(space), body));
   if (["workbuddyStatus", "workbuddyDisconnect", "workbuddyOnline"].includes(body?.type))
     return respond(async () => {
       const p = await openProject(space);

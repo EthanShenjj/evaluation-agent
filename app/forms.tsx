@@ -14,6 +14,8 @@ import {
   notificationValues,
 } from "./plan-fields";
 import { Modal, download } from "./shared";
+import { AssignmentFields, checkAssignment, defaultAssignment } from "./expert-setup";
+import type { Assignment } from "../lib/expert";
 
 export type FormKind = "run" | "dataset" | "agent";
 type Props = {
@@ -25,15 +27,20 @@ type Props = {
   submit: (
     body: unknown,
     concurrency?: number,
-    notify?: { policy: Policy; webhook?: string },
+    notify?: { policy: Policy; webhook?: string; expert?: Assignment },
   ) => Promise<void>;
   prefill?: Omit<Run, "trials">;
+  replay?: Run["trials"];
 };
-export function NewForm({ kind, space, work, close, submit, prefill, schedule }: Props) {
+export function NewForm({ kind, space, work, close, submit, prefill, schedule, replay }: Props) {
   const plan = schedule === "new" ? undefined : schedule;
   const config = plan?.request.data;
   const ids = config ? ("agentIds" in config ? config.agentIds : [config.agentId]) : [];
   const [scheduled, planRun] = useState(!!schedule);
+  const [assignment, assign] = useState<Assignment | undefined>(() =>
+    !replay && prefill?.expert ? defaultAssignment(prefill.expert.mode) : undefined,
+  );
+  const expert = scheduled ? undefined : assignment;
   const [timing, setTiming] = useState(plan?.timing ?? initialTiming);
 
   const options =
@@ -66,22 +73,36 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [json, setJson] = useState(
-    kind === "dataset"
+  const [json, setJson] = useState(() =>
+    replay
       ? JSON.stringify(
-          [
-            {
-              id: "CASE-001",
-              input: "创建欢迎邮件草稿",
-              expected: { channel: "email", status: "draft", send_count: 0 },
-              required: ["save_canvas"],
-              forbidden: ["publish_canvas"],
-            },
-          ],
-          null,
-          2,
+          replay.map(({ caseId, attempt, outcome, trace, traceMeta, ms, tokens, cost, error }) => ({
+            caseId,
+            attempt,
+            outcome,
+            trace,
+            traceMeta,
+            ms,
+            tokens,
+            cost,
+            error,
+          })),
         )
-      : "",
+      : kind === "dataset"
+        ? JSON.stringify(
+            [
+              {
+                id: "CASE-001",
+                input: "创建欢迎邮件草稿",
+                expected: { channel: "email", status: "draft", send_count: 0 },
+                required: ["save_canvas"],
+                forbidden: ["publish_canvas"],
+              },
+            ],
+            null,
+            2,
+          )
+        : "",
   );
   const [otherDraft, swapDraft] = useState(
     JSON.stringify(
@@ -99,11 +120,13 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
   );
   const [openEnded, toggleTemplate] = useState(false);
   const dataset = options.find((d) => d.id === datasetId)!;
-  const title = scheduled
-    ? plan
-      ? "编辑计划"
-      : "新建计划"
-    : { run: "新建实验", agent: "添加 Agent 版本", dataset: "新建评测集" }[kind];
+  const title = replay
+    ? "使用原记录重评"
+    : scheduled
+      ? plan
+        ? "编辑计划"
+        : "新建计划"
+      : { run: "新建实验", agent: "添加 Agent 版本", dataset: "新建评测集" }[kind];
   const importing = kind === "run" && mode === "import";
   const online = kind === "run" && mode !== "demo" && (mode === "live" || !!rubric);
   const agentIds = [agentId, ...extras];
@@ -164,13 +187,18 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
               : total > 1 && !status.binding?.capabilities.includes("batch")
                 ? "此目标仅支持单次试点"
                 : undefined));
+  const missingJudge =
+    dataset.cases.some(
+      (c) => needsJudge(c) && (expert?.mode !== "expert" || c.judgeThreshold != null),
+    ) &&
+    (!rubric || mode === "demo");
   const unavailable =
     kind === "run" &&
     (!!blocked ||
       (desktop && ((scheduled && !official) || batch || total > 10)) ||
       !dataset.cases.length ||
       (mode === "live" && targets.length !== agents.length) ||
-      (dataset.cases.some(needsJudge) && (!rubric || mode === "demo")));
+      missingJudge);
   function template(d: Dataset) {
     const rows = d.cases.flatMap((c) =>
       Array.from({ length: k }, (_, i) => ({
@@ -223,7 +251,12 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                 model: bound?.model ?? fields.model,
               };
       const request = { type: batch ? "batch" : kind, data };
-      const notify = notificationValues(fields);
+      const notify = {
+        ...notificationValues(fields),
+        ...(kind === "run" && expert
+          ? { expert: checkAssignment(expert, dataset.cases.length * k) }
+          : {}),
+      };
       if (scheduled) {
         await submit({
           type: "schedule",
@@ -253,7 +286,7 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
       }}
     >
       <form className={scheduled ? "schedule-form" : undefined} onSubmit={create}>
-        {kind === "run" && !schedule && (
+        {kind === "run" && !schedule && !replay && (
           <div className="run-when">
             <button
               type="button"
@@ -293,7 +326,10 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
               }
               required
               maxLength={100}
-              defaultValue={config?.name ?? (prefill ? prefill.name + " · 复测" : "")}
+              defaultValue={
+                config?.name ??
+                (prefill ? prefill.name.slice(0, 94) + (replay ? " · 重评" : " · 复测") : "")
+              }
             />
           </label>
           {kind === "agent" && (
@@ -340,6 +376,7 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                 {scheduled ? "Agent 版本（首选）" : "Agent 版本（对比基线）"}
                 <select
                   value={agentId}
+                  disabled={!!replay}
                   onChange={(e) => {
                     setExtras([]);
                     setAgent(e.target.value);
@@ -403,7 +440,11 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
               <div className="split">
                 <label>
                   评测集
-                  <select value={datasetId} onChange={(e) => setDataset(e.target.value)}>
+                  <select
+                    disabled={!!replay}
+                    value={datasetId}
+                    onChange={(e) => setDataset(e.target.value)}
+                  >
                     {options.map((d) => (
                       <option key={d.id} value={d.id} disabled={!d.cases.length}>
                         {d.name} v{d.version ?? 1}（{d.cases.length} 条）
@@ -413,7 +454,7 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                 </label>
                 <label>
                   每条用例执行次数
-                  <select value={k} onChange={(e) => setK(+e.target.value)}>
+                  <select disabled={!!replay} value={k} onChange={(e) => setK(+e.target.value)}>
                     {[1, 2, 3, 4, 5].map((n) => (
                       <option key={n} value={n}>
                         {n} 次
@@ -444,8 +485,10 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                 执行方式
                 <select
                   value={mode}
+                  disabled={!!replay}
                   onChange={(e) => {
                     const next = e.target.value as Run["mode"];
+                    if (next === "demo") setRubric("");
                     if (next === "import") setExtras([]);
                     if (next === "live")
                       setExtras(
@@ -459,20 +502,60 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                   {!scheduled && <option value="import">导入执行记录</option>}
                 </select>
               </label>
-              {mode !== "demo" && (
+              {(mode !== "demo" || !scheduled) && (
                 <label>
                   评分方式
+                  <select
+                    value={expert?.mode ?? rubricId}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      if (value === "expert" || value === "mixed") {
+                        assign(defaultAssignment(value));
+                        if (value === "expert") setRubric("");
+                      } else {
+                        assign(undefined);
+                        setRubric(value);
+                      }
+                    }}
+                  >
+                    <option value="">仅规则检查</option>
+                    {mode !== "demo" &&
+                      work.rubrics.map((r) => (
+                        <option value={r.id} key={r.id}>
+                          规则 + LLM Judge · {r.name}（≥ {r.threshold}）
+                        </option>
+                      ))}
+                    {!scheduled && !replay && (
+                      <>
+                        <option value="expert">专家评测</option>
+                        <option value="mixed">混合评测 · 自动结果 + 专家复核</option>
+                      </>
+                    )}
+                  </select>
+                </label>
+              )}
+              {expert?.mode === "mixed" && mode !== "demo" && (
+                <label>
+                  自动评分器
                   <select value={rubricId} onChange={(e) => setRubric(e.target.value)}>
                     <option value="">仅规则检查</option>
                     {work.rubrics.map((r) => (
-                      <option value={r.id} key={r.id}>
+                      <option key={r.id} value={r.id}>
                         规则 + LLM Judge · {r.name}（≥ {r.threshold}）
                       </option>
                     ))}
                   </select>
                 </label>
               )}
-              {mode !== "demo" && !work.rubrics.length && (
+              {expert && (
+                <AssignmentFields
+                  space={space}
+                  value={expert}
+                  onChange={assign}
+                  total={dataset.cases.length * k}
+                />
+              )}
+              {mode !== "demo" && !work.rubrics.length && expert?.mode !== "expert" && (
                 <p>如需 LLM Judge，请先在评分器中新建评分标准。</p>
               )}
               {mode === "live" && !target && (
@@ -480,9 +563,10 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                   该版本未绑定连接。请在模型连接中添加接口，并在 Agent 管理中新建绑定版本。
                 </div>
               )}
-              {dataset.cases.some(needsJudge) && (!rubric || mode === "demo") && (
+              {missingJudge && (
                 <div className="error">
-                  此评测集包含开放式用例或指定了及格线，请选择真实调用或导入并启用 Judge。
+                  此评测集包含开放式用例或指定了及格线，请选择真实调用或导入并启用
+                  Judge。未指定及格线的开放式用例也可以使用专家评测。
                 </div>
               )}
               {official && (
@@ -594,7 +678,12 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                   必过项缺证将不能放行。
                 </p>
               )}
-              {mode === "demo" ? (
+              {replay ? (
+                <p className="notice">
+                  将重评整份报告的 {replay.length} 条执行记录，不会重新运行
+                  Agent。记录中不含评审意见、历史评分、媒体和调试日志。请在提交前检查数据并选择自动评分器。
+                </p>
+              ) : mode === "demo" ? (
                 <p className="notice">
                   将模拟 {total}{" "}
                   次执行。系统按预期结果生成样本并注入错误，不调用真实模型或营销工具。
@@ -638,24 +727,26 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
             <div>
               <div className="between">
                 {importing ? "执行记录" : "用例列表"} · JSON 数组
-                <label className="file">
-                  <Upload size={14} />
-                  读取文件
-                  <input
-                    type="file"
-                    accept=".json,application/json"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      if (file.size > 4194304) {
-                        setError("文件超过 4 MB");
-                        return;
-                      }
-                      setJson(await file.text());
-                      setError("");
-                    }}
-                  />
-                </label>
+                {!replay && (
+                  <label className="file">
+                    <Upload size={14} />
+                    读取文件
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        if (file.size > 4194304) {
+                          setError("文件超过 4 MB");
+                          return;
+                        }
+                        setJson(await file.text());
+                        setError("");
+                      }}
+                    />
+                  </label>
+                )}
               </div>
               {kind === "dataset" && (
                 <div className="template">
@@ -671,13 +762,14 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                   </button>
                   <p>
                     {openEnded
-                      ? "填写 reference 作为参考标准，实验中需要启用 Judge。"
+                      ? "填写 reference 作为参考标准，实验中可选择 Judge 或专家评测。"
                       : "检查业务字段和工具调用。对话模型可切换到开放式问答。"}
                   </p>
                 </div>
               )}
               <textarea
                 aria-label="JSON 数组"
+                readOnly={!!replay}
                 required
                 spellCheck={false}
                 className="code"

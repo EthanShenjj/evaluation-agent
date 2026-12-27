@@ -3,6 +3,7 @@ const credential =
   /(?:^|[._-])(?:authorization|cookie|set.cookie|passw(?:or)?d|api.?key|secret|(?:access|refresh|auth|id|bearer)[._-]?token|token|private.?key)$/i;
 export function sanitizeText(value: string) {
   return value
+    .replace(/ekx_[a-f0-9]{48}/gi, "[凭据]")
     .replace(/(?:[a-z0-9._%+-]{1,128})@(?:[a-z0-9-]{1,63}\.)+[a-z]{2,}/gi, "[邮箱]")
     .replace(
       /(?:\bBearer\s+[\w.+\/=~-]+|ekf?_[a-f0-9]{64}|\bsk-[\w-]{8,}|(?:password|api[_-]?key|token|secret|cookie|authorization)["']?\s*[:=]\s*["']?[^\s"'，,;]+)/gi,
@@ -15,7 +16,8 @@ export function sanitizeText(value: string) {
 }
 export function secretField(key: string) {
   // Keep word boundaries in sync with the Python SDK. Do not hide usage counts.
-  const normalized = key.trim()
+  const normalized = key
+    .trim()
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .replace(/([A-Z])([A-Z][a-z])/g, "$1_$2");
   return credential.test(normalized) || credential.test(key.trim());

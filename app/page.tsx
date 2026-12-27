@@ -21,14 +21,18 @@ import {
   Cable,
   Activity,
   Terminal,
+  Users,
 } from "lucide-react";
+import { ExpertHub, type ExpertSeed } from "./expert-hub";
+import { ExpertDesk } from "./expert-desk";
+import type { Assignment } from "../lib/expert";
 import { MonitorHub } from "./issues";
 import { Monitor, traceHash } from "./monitor";
 import { TraceSetup } from "./trace-setup";
 import { PlanHistory } from "./plan-history";
 import { useSchedules, PlanList, Inbox, ExperimentTabs, type ExperimentTab } from "./plans";
 import type { Plan, Policy } from "../lib/planning";
-import type { Agent, Dataset, ReportIndex, Workspace } from "../lib/engine";
+import type { Agent, Dataset, ReportIndex, Run, Workspace } from "../lib/engine";
 import { Connections, Rubrics } from "./settings";
 import { Calibrations, calibrationHash } from "./calibrations";
 import { Datasets } from "./datasets";
@@ -55,8 +59,10 @@ const nav = [
   ["模型连接", Cable],
   ["存储管理", HardDrive],
   ["运行监控", Activity],
+  ["专家评测", Users],
 ] as const;
 const monitorPage = 8;
+const expertPage = 9;
 const graders = [
   [
     "安全与权限",
@@ -132,12 +138,21 @@ function Agents({ work }: { work: Workspace }) {
 export default function Page() {
   const [space, setSpace] = useState("");
   useEffect(() => {
-    const linked = /^#(?:traces|issues|quality)\/(local|demo)(?:\/|$)/.exec(location.hash);
+    const linked = /^#(?:traces|issues|quality|expert-inbox)\/(local|demo)(?:\/|$)/.exec(
+      location.hash,
+    );
     setSpace(
       linked?.[1] ??
         (gateHash("local") || localStorage.getItem("evalkit") === "local" ? "local" : "demo"),
     );
   }, []);
+  if (space && location.hash === "#expert-inbox/" + space)
+    return (
+      <div className="ex-portal">
+        <h1>EvalKit · 专家评测</h1>
+        <ExpertDesk space={space} />
+      </div>
+    );
   return space ? (
     <App
       key={space}
@@ -150,6 +165,7 @@ export default function Page() {
   ) : null;
 }
 function App({ space, change }: { space: string; change: (s: string) => void }) {
+  const [expertSeed, setExpertSeed] = useState<ExpertSeed>();
   const [calibration, setCalibration] = useState<string | undefined>(() =>
     calibrationHash(space) ? "" : undefined,
   );
@@ -170,6 +186,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
   const [setup, setSetup] = useState(false);
   const [comparison, setComparison] = useState<ReportIndex[]>([]);
   const [retry, setRetry] = useState<ReportIndex>();
+  const [replay, setReplay] = useState<Run>();
   const [tab, setTab] = useState<ExperimentTab>(() => (gateHash(space) ? "gates" : "runs"));
   const [draft, setDraft] = useState<Plan | "new">();
   const [snapshot, setSnapshot] = useState<Dataset>();
@@ -246,6 +263,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
     history.replaceState(history.state, "", "#issues/" + space + "/" + id);
   }
   function go(p: number) {
+    setExpertSeed(undefined);
     if (/^#(issues|traces|quality)\//.test(location.hash))
       history.replaceState(history.state, "", location.pathname + location.search);
     setSeed(undefined);
@@ -338,7 +356,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
   async function submit(
     body: unknown,
     concurrency?: number,
-    notify?: { policy: Policy; webhook?: string },
+    notify?: { policy: Policy; webhook?: string; expert?: Assignment },
   ) {
     if ((body as { type?: string }).type === "schedule") {
       await updatePlans(body);
@@ -357,6 +375,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
       feed.apply(response.job);
       show(undefined);
       setRetry(undefined);
+      setReplay(undefined);
       go(1);
       watch({ id: response.job.id, replace: retry?.id, comparison: comparison.map((r) => r.id) });
       return;
@@ -404,7 +423,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
           <ChevronsUpDown size={15} />
         </div>
         <nav>
-          {[0, 1, 2, monitorPage, 3, 4, 5, 6, 7].map((i) => {
+          {[0, 1, 2, monitorPage, expertPage, 3, 4, 5, 6, 7].map((i) => {
             const [label, Icon] = nav[i];
             return (
               <div key={label}>
@@ -552,6 +571,10 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
             !loading &&
             (run ? (
               <Report
+                expert={(taskId, analysis) => {
+                  go(expertPage);
+                  setExpertSeed(taskId ? { taskId, analysis } : { runId: run.id });
+                }}
                 space={space}
                 showIssue={showIssue}
                 key={run.id}
@@ -620,7 +643,13 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
               />
             ) : comparison.length ? (
               <Comparison
-                backLabel={page === monitorPage ? "返回线上问题" : undefined}
+                backLabel={
+                  page === monitorPage
+                    ? "返回线上问题"
+                    : page === expertPage
+                      ? "返回专家评测"
+                      : undefined
+                }
                 reports={comparison}
                 previewGate={(candidate) => previewGate(candidate, comparison[0])}
                 back={() => setComparison([])}
@@ -672,6 +701,23 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
               />
             ) : page === 2 ? (
               <Empty text="完成实验后即可查看执行轨迹" />
+            ) : page === expertPage ? (
+              <ExpertHub
+                replay={(original) => {
+                  setCopy(false);
+                  setSnapshot(undefined);
+                  setDraft(undefined);
+                  setReplay({ ...original, mode: "import", rubric: undefined });
+                  show("run");
+                }}
+                space={space}
+                work={work}
+                seed={expertSeed}
+                open={(id, index, taskId) => {
+                  setExpertSeed(taskId ? { taskId, analysis: true } : undefined);
+                  void open(id, index);
+                }}
+              />
             ) : page === monitorPage ? (
               <MonitorHub
                 key={space}
@@ -718,6 +764,14 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
                     onClick={() => setCalibration("")}
                   >
                     标注校准
+                  </button>
+                  <button
+                    onClick={() => {
+                      go(expertPage);
+                      setExpertSeed({ setup: true });
+                    }}
+                  >
+                    专家评分标准
                   </button>
                 </div>
                 {calibration !== undefined ? (
@@ -786,8 +840,12 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
           space={space}
           work={snapshot ? { ...work, datasets: [snapshot, ...work.datasets] } : work}
           submit={submit}
-          close={() => show(undefined)}
-          prefill={copy ? run : undefined}
+          close={() => {
+            setReplay(undefined);
+            show(undefined);
+          }}
+          prefill={replay ?? (copy ? run : undefined)}
+          replay={replay?.trials}
         />
       )}
       {guide && (
@@ -818,6 +876,13 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
             <p>
               在评分器中选择对话模型，设置维度和及格线。新建实验时选择真实调用或导入，再选用评分标准。开放式文本用例可以使用空的
               expected 和非空 reference。调用前请确认数据已脱敏，Agent 运行在测试环境。
+            </p>
+            <h3>专家评测</h3>
+            <p>
+              在「专家评测 → 成员与标准」生成个人评审码，创建带有判断依据的评分标准。
+              从实验报告发起任务，或新建实验时选择专家评测、混合评测。多人独立评审需要另选一名仲裁人。
+              使用独立入口盲评，任务完成后在一致性分析中检查误放、误拒，保存校准集并比较评分器。
+              评审码仅用于本机分配与提交，请仅在可信环境使用。
             </p>
             <h3>标注校准</h3>
             <p>

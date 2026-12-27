@@ -6,6 +6,8 @@ import {
   cleanAttempts,
 } from "./workbuddy/attempts";
 import { checkSpec } from "./workbuddy/access";
+import { assignment } from "./expert";
+import { createTask, validateAssignment } from "./expert-tasks";
 import { ensureDevice } from "./workbuddy/devices";
 import { setTimeout as wait } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
@@ -29,6 +31,7 @@ const command = z.discriminatedUnion("type", [
     .object({
       type: z.literal("enqueue"),
       data: evaluationSchema,
+      expert: assignment.optional(),
       policy: notificationSchema.optional(),
       webhook: z.string().trim().max(2048).optional(),
       concurrency: z.int().min(1).max(maxConcurrency).default(3),
@@ -101,7 +104,20 @@ export async function enqueueJob(
 export async function jobCommand(p: Project, body: unknown) {
   const a = command.parse(body);
   if (a.type === "enqueue") {
-    const plan = await prepare(p, a.data, undefined, "manual");
+    if (
+      a.expert &&
+      (a.data.type === "retry" || (a.expert.mode === "expert" && a.data.data.rubricId))
+    )
+      throw Error("专家模式不能绑定 Judge 或失败重试");
+    const plan = await prepare(
+      p,
+      a.data,
+      undefined,
+      "manual",
+      undefined,
+      a.expert?.mode === "expert",
+    );
+    if (a.expert) await validateAssignment(p.id, a.expert, plan.dataset.cases.length * plan.k);
     if (a.data.type === "run" && a.data.data.records) {
       const cases = new Map(plan.dataset.cases.map((c) => [c.id, c.trajectory]));
       if (a.data.data.mode === "import")
@@ -111,6 +127,7 @@ export async function jobCommand(p: Project, body: unknown) {
       else delete a.data.data.records;
     }
     const info: JobInfo = { ...jobTemplate(plan, a.concurrency), policy: a.policy };
+    if (a.expert) info.expert = a.expert;
     if (a.policy?.judge != null && !plan.rubric) throw Error("请先选择 LLM Judge 评分标准");
     const hook =
       a.webhook && a.policy && a.policy.mode !== "off" ? protectHook(p, a.webhook).secret : null;
@@ -222,6 +239,7 @@ async function processJob(
     undefined,
     row.info.desktop ? "worker" : "other",
     row.info.automation,
+    row.info.expert?.mode === "expert",
   );
   const { info } = row;
   let stop = false,
@@ -310,8 +328,18 @@ async function processJob(
       });
     }
     const report = lane.report(randomUUID(), row.id);
+    if (info.expert) report.expert = { mode: info.expert.mode, taskId: randomUUID() };
     await transaction(async (db) => {
       await writeRun(db, p.id, report, plan.state);
+      if (info.expert && report.expert)
+        await createTask(
+          db,
+          p.id,
+          report,
+          info.expert,
+          "独立评审 · " + report.expert.taskId.slice(0, 8),
+          report.expert.taskId,
+        );
       // Bind the immutable report to its issue verification at the same commit as queue progress.
       await db.query(
         "UPDATE ek_issue_verifications SET report_id=$3 WHERE space=$1 AND job_id=$2 AND report_id IS NULL",

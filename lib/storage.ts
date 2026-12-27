@@ -5,6 +5,7 @@ import { caseKey } from "./issue";
 import { gateSQL } from "./gate-schema";
 import { queueSQL } from "./queue-schema";
 import { calibrationSQL } from "./calibration-schema";
+import { expertSQL } from "./expert-schema";
 import { TRACE, SCORE, MEDIA, LOG } from "./retention";
 import { createHash } from "node:crypto";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
@@ -142,6 +143,7 @@ export async function install() {
     );
     ${queueSQL}
     ${calibrationSQL}
+    ${expertSQL}
     ${gateSQL}
     ${issueSQL}
     ${qualitySQL}

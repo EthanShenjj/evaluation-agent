@@ -219,6 +219,7 @@ export type Agent = z.infer<typeof agentSchema> & { id: string };
 export type Execution = z.infer<typeof recordSchema>;
 export type Config = z.infer<typeof runSchema>;
 export const reasons = [
+  "需专家判定",
   "业务规则",
   "工具调用",
   "参数错误",
@@ -381,6 +382,7 @@ export function summarize(trials: Trial[]) {
 }
 export type Stats = ReturnType<typeof summarize>;
 export type Run = {
+  expert?: { mode: "expert" | "mixed"; taskId: string };
   trajectorySignature?: string;
   id: string;
   name: string;

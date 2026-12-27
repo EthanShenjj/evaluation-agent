@@ -172,6 +172,11 @@ export function RunTable({
                   <button className="link name" title={r.name}>
                     {r.name}
                   </button>
+                  {r.expert && (
+                    <small>
+                      {r.expert.mode === "mixed" ? "混合评测" : "专家评测"} · 此处为自动结果
+                    </small>
+                  )}
                   {selection && r.batch && (
                     <button
                       className="link batch-link"

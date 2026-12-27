@@ -311,7 +311,7 @@ export function CaseEditor({ space, cases, item, close, save }: Props) {
         <section className="case-section">
           <TrajectoryEditor space={space} value={trajectory} set={setTrajectory} />
           <h3>LLM Judge</h3>
-          <p>没有预期字段时必须填写参考标准。无预期字段或指定及格线时，实验需启用 Judge。</p>
+          <p>没有预期字段时必须填写参考标准，可选 Judge 或专家评测。指定及格线时须启用 Judge。</p>
           <div className="judge-fields">
             <label>
               参考标准
