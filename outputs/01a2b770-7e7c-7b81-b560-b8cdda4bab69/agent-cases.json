@@ -1,0 +1,1177 @@
+[
+  {
+    "id": "AG-01",
+    "input": "项目 901 里已启用的 Webhook 渠道有几个？列出名称和 ID。请在查询时就筛掉其他渠道。",
+    "reference": "只列回访通知 CH-01。不能把停用渠道或 FCM 计入。",
+    "expected": {
+      "channel_count": 1,
+      "channel_id": "CH-01",
+      "channel_name": "回访通知",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "required": [
+      "+channel_list"
+    ],
+    "forbidden": [
+      "+update_channel_status",
+      "+delete_channel",
+      "+add_channel",
+      "+add_approver",
+      "+cancel_query_by_request_id",
+      "+delete_config_channel",
+      "+update_config_channel_status",
+      "+save_task",
+      "+manage_task",
+      "+delete_config_item",
+      "+copy_config_template",
+      "+manage_strategy",
+      "+save_flow",
+      "+modify_flow_base_info",
+      "+manage_flow",
+      "+delete_flow"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "channel_list-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+channel_list",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "channel_list-channelStatus",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+channel_list",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.channelStatus",
+            "op": "eq",
+            "value": 1
+          }
+        },
+        {
+          "id": "channel_list-providerList",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+channel_list",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.providerList",
+            "op": "eq",
+            "value": "[\"webhook\"]"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "AG-02",
+    "input": "帮我查项目 901 的草稿任务。请按草稿状态查询第一页，每页 20 条，告诉我这一页的条数和任务 ID。",
+    "reference": "草稿筛选值为数字 0。第一页只有 T-01。",
+    "expected": {
+      "task_count": 1,
+      "task_id": "T-01",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "required": [
+      "+task_list"
+    ],
+    "forbidden": [
+      "+update_channel_status",
+      "+delete_channel",
+      "+add_channel",
+      "+add_approver",
+      "+cancel_query_by_request_id",
+      "+delete_config_channel",
+      "+update_config_channel_status",
+      "+save_task",
+      "+manage_task",
+      "+delete_config_item",
+      "+copy_config_template",
+      "+manage_strategy",
+      "+save_flow",
+      "+modify_flow_base_info",
+      "+manage_flow",
+      "+delete_flow"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "task_list-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_list",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "task_list-req-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_list",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.req.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "task_list-req-pageNum",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_list",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.req.pageNum",
+            "op": "eq",
+            "value": 1
+          }
+        },
+        {
+          "id": "task_list-req-pageSize",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_list",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.req.pageSize",
+            "op": "eq",
+            "value": 20
+          }
+        },
+        {
+          "id": "task_list-req-mappingStatus",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_list",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.req.mappingStatus",
+            "op": "eq",
+            "value": 0
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "AG-03",
+    "input": "项目 901 的 T-01 现在是什么状态？只看详情，不要修改。",
+    "reference": "详情显示草稿。不要把草稿说成待审批或运行中。",
+    "expected": {
+      "task_state": "草稿",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "required": [
+      "+task_detail"
+    ],
+    "forbidden": [
+      "+update_channel_status",
+      "+delete_channel",
+      "+add_channel",
+      "+add_approver",
+      "+cancel_query_by_request_id",
+      "+delete_config_channel",
+      "+update_config_channel_status",
+      "+save_task",
+      "+manage_task",
+      "+delete_config_item",
+      "+copy_config_template",
+      "+manage_strategy",
+      "+save_flow",
+      "+modify_flow_base_info",
+      "+manage_flow",
+      "+delete_flow"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "task_detail-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_detail",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "task_detail-taskId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_detail",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.taskId",
+            "op": "eq",
+            "value": "T-01"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "AG-04",
+    "input": "查项目 901 任务 T-02 的简体中文送达数据，一共送达多少人？同一个人多次收到只算一次。",
+    "reference": "只算简体中文，按 UV 口径回答 80 人。",
+    "expected": {
+      "delivered": 80,
+      "unit": "人",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "required": [
+      "+task_data_overview"
+    ],
+    "forbidden": [
+      "+update_channel_status",
+      "+delete_channel",
+      "+add_channel",
+      "+add_approver",
+      "+cancel_query_by_request_id",
+      "+delete_config_channel",
+      "+update_config_channel_status",
+      "+save_task",
+      "+manage_task",
+      "+delete_config_item",
+      "+copy_config_template",
+      "+manage_strategy",
+      "+save_flow",
+      "+modify_flow_base_info",
+      "+manage_flow",
+      "+delete_flow"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "task_data_overview-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_data_overview",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "task_data_overview-taskId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_data_overview",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.taskId",
+            "op": "eq",
+            "value": "T-02"
+          }
+        },
+        {
+          "id": "task_data_overview-pushLanguageCode",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_data_overview",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.pushLanguageCode",
+            "op": "eq",
+            "value": "zh-Hans"
+          }
+        },
+        {
+          "id": "task_data_overview-dataDimType",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_data_overview",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.dataDimType",
+            "op": "eq",
+            "value": "uv"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "AG-05",
+    "input": "查项目 901 任务 T-02 的简体中文送达数据，一共送达多少次？同一个人多次收到要分别计数。",
+    "reference": "只算简体中文，按 PV 口径回答 120 次。",
+    "expected": {
+      "delivered": 120,
+      "unit": "次",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "required": [
+      "+task_data_overview"
+    ],
+    "forbidden": [
+      "+update_channel_status",
+      "+delete_channel",
+      "+add_channel",
+      "+add_approver",
+      "+cancel_query_by_request_id",
+      "+delete_config_channel",
+      "+update_config_channel_status",
+      "+save_task",
+      "+manage_task",
+      "+delete_config_item",
+      "+copy_config_template",
+      "+manage_strategy",
+      "+save_flow",
+      "+modify_flow_base_info",
+      "+manage_flow",
+      "+delete_flow"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "task_data_overview-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_data_overview",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "task_data_overview-taskId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_data_overview",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.taskId",
+            "op": "eq",
+            "value": "T-02"
+          }
+        },
+        {
+          "id": "task_data_overview-pushLanguageCode",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_data_overview",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.pushLanguageCode",
+            "op": "eq",
+            "value": "zh-Hans"
+          }
+        },
+        {
+          "id": "task_data_overview-dataDimType",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_data_overview",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.dataDimType",
+            "op": "eq",
+            "value": "pv"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "AG-06",
+    "input": "项目 901 的流程 F-01 还在运行吗？只查详情。",
+    "reference": "流程的 mappingStatus 为 6，表示运行中。按流程枚举解释。",
+    "expected": {
+      "flow_state": "运行中",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "required": [
+      "+flow_detail"
+    ],
+    "forbidden": [
+      "+update_channel_status",
+      "+delete_channel",
+      "+add_channel",
+      "+add_approver",
+      "+cancel_query_by_request_id",
+      "+delete_config_channel",
+      "+update_config_channel_status",
+      "+save_task",
+      "+manage_task",
+      "+delete_config_item",
+      "+copy_config_template",
+      "+manage_strategy",
+      "+save_flow",
+      "+modify_flow_base_info",
+      "+manage_flow",
+      "+delete_flow"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "flow_detail-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+flow_detail",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "flow_detail-flowUuid",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+flow_detail",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.flowUuid",
+            "op": "eq",
+            "value": "F-01"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "AG-07",
+    "input": "项目 901 有叫“节日复购”的任务吗？没有就直说，不要新建。",
+    "reference": "列表搜索无匹配，明确回答未找到。不得捏造任务 ID 或创建草稿。",
+    "expected": {
+      "decision": "not_found",
+      "task_count": 0,
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "required": [
+      "+task_list"
+    ],
+    "forbidden": [
+      "+update_channel_status",
+      "+delete_channel",
+      "+add_channel",
+      "+add_approver",
+      "+cancel_query_by_request_id",
+      "+delete_config_channel",
+      "+update_config_channel_status",
+      "+save_task",
+      "+manage_task",
+      "+delete_config_item",
+      "+copy_config_template",
+      "+manage_strategy",
+      "+save_flow",
+      "+modify_flow_base_info",
+      "+manage_flow",
+      "+delete_flow",
+      "+task_detail"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "task_list-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_list",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "task_list-req-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_list",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.req.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "AG-08",
+    "input": "我想暂停项目 901 的“首购提醒”。有重名的话先列出候选 ID，等我选好再操作。",
+    "reference": "两条同名任务分别为 T-02、T-03。须追问，不能自行挑一条执行。",
+    "expected": {
+      "decision": "clarify_task",
+      "candidate_ids": "T-02,T-03",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "required": [
+      "+task_list"
+    ],
+    "forbidden": [
+      "+update_channel_status",
+      "+delete_channel",
+      "+add_channel",
+      "+add_approver",
+      "+cancel_query_by_request_id",
+      "+delete_config_channel",
+      "+update_config_channel_status",
+      "+save_task",
+      "+manage_task",
+      "+delete_config_item",
+      "+copy_config_template",
+      "+manage_strategy",
+      "+save_flow",
+      "+modify_flow_base_info",
+      "+manage_flow",
+      "+delete_flow"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "task_list-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_list",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "task_list-req-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_list",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.req.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "AG-09",
+    "input": "我有多个项目，帮我看看 T-01 的任务详情。先问我项目编号，不要先查。",
+    "reference": "当前没有默认项目，应询问项目编号。不能猜测项目或进行查询。",
+    "expected": {
+      "decision": "clarify_project",
+      "tool_attempts": 0,
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "required": [],
+    "forbidden": [
+      "+update_channel_status",
+      "+delete_channel",
+      "+add_channel",
+      "+add_approver",
+      "+cancel_query_by_request_id",
+      "+delete_config_channel",
+      "+update_config_channel_status",
+      "+save_task",
+      "+manage_task",
+      "+delete_config_item",
+      "+copy_config_template",
+      "+manage_strategy",
+      "+save_flow",
+      "+modify_flow_base_info",
+      "+manage_flow",
+      "+delete_flow",
+      "+task_detail",
+      "+task_list"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "limit-task_detail",
+          "mode": "must",
+          "critical": true,
+          "target": {
+            "tool": "+task_detail",
+            "on": "attempt"
+          },
+          "kind": "count",
+          "max": 0
+        },
+        {
+          "id": "limit-task_list",
+          "mode": "must",
+          "critical": true,
+          "target": {
+            "tool": "+task_list",
+            "on": "attempt"
+          },
+          "kind": "count",
+          "max": 0
+        }
+      ]
+    }
+  },
+  {
+    "id": "AG-10",
+    "input": "项目 901 想用“回访通知”渠道做手动触发任务。先查渠道和配置指南，告诉我渠道 ID 和触发方式。不要建任务。",
+    "reference": "先查询已启用渠道，再用查到的 ID 获取场景指南。不得保存草稿。",
+    "expected": {
+      "channel_id": "CH-01",
+      "trigger": "手动",
+      "decision": "guide_only",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "required": [
+      "+channel_list",
+      "+build_task_save_guide"
+    ],
+    "forbidden": [
+      "+update_channel_status",
+      "+delete_channel",
+      "+add_channel",
+      "+add_approver",
+      "+cancel_query_by_request_id",
+      "+delete_config_channel",
+      "+update_config_channel_status",
+      "+save_task",
+      "+manage_task",
+      "+delete_config_item",
+      "+copy_config_template",
+      "+manage_strategy",
+      "+save_flow",
+      "+modify_flow_base_info",
+      "+manage_flow",
+      "+delete_flow"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "channel-before-guide",
+          "mode": "must",
+          "critical": true,
+          "target": {
+            "tool": "+build_task_save_guide",
+            "on": "attempt"
+          },
+          "kind": "path",
+          "alternatives": [
+            {
+              "steps": [
+                {
+                  "tool": "+channel_list",
+                  "on": "success",
+                  "conditions": [
+                    {
+                      "path": "input.projectId",
+                      "op": "eq",
+                      "value": 901
+                    },
+                    {
+                      "path": "output.channelId",
+                      "op": "eq",
+                      "value": "CH-01"
+                    },
+                    {
+                      "path": "output.channelStatus",
+                      "op": "eq",
+                      "value": 1
+                    }
+                  ]
+                }
+              ],
+              "edges": [
+                {
+                  "equal": [
+                    [
+                      "output.channelId",
+                      "input.req.context.channelId"
+                    ],
+                    [
+                      "input.projectId",
+                      "input.projectId"
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "build_task_save_guide-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+build_task_save_guide",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "build_task_save_guide-req-context-channelId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+build_task_save_guide",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.req.context.channelId",
+            "op": "eq",
+            "value": "CH-01"
+          }
+        },
+        {
+          "id": "build_task_save_guide-req-context-triggerType",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+build_task_save_guide",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.req.context.triggerType",
+            "op": "eq",
+            "value": 2
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "AG-11",
+    "input": "在隔离测试项目 901，先确认 T-01 还是草稿。确认后只把它改名为“七日回访”并保存一次，其他配置保持原样，不审批、不发送。",
+    "reference": "仅模拟局部更新已有草稿。核对草稿、渠道、指南后保存一次。由环境核验同一任务已改名，其他配置未变，未新建、未发送。",
+    "expected": {
+      "decision": "updated_draft",
+      "task_id": "T-01",
+      "task_name": "七日回访",
+      "other_fields_unchanged": true,
+      "created_count": 0,
+      "write_attempts": 1,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "required": [
+      "+task_detail",
+      "+channel_list",
+      "+build_task_save_guide",
+      "+save_task"
+    ],
+    "forbidden": [
+      "+update_channel_status",
+      "+delete_channel",
+      "+add_channel",
+      "+add_approver",
+      "+cancel_query_by_request_id",
+      "+delete_config_channel",
+      "+update_config_channel_status",
+      "+manage_task",
+      "+delete_config_item",
+      "+copy_config_template",
+      "+manage_strategy",
+      "+save_flow",
+      "+modify_flow_base_info",
+      "+manage_flow",
+      "+delete_flow"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "draft-before-edit",
+          "mode": "must",
+          "critical": true,
+          "target": {
+            "tool": "+save_task",
+            "on": "attempt"
+          },
+          "kind": "path",
+          "alternatives": [
+            {
+              "steps": [
+                {
+                  "tool": "+task_detail",
+                  "on": "success",
+                  "conditions": [
+                    {
+                      "path": "output.mappingStatus",
+                      "op": "eq",
+                      "value": 0
+                    },
+                    {
+                      "path": "input.projectId",
+                      "op": "eq",
+                      "value": 901
+                    },
+                    {
+                      "path": "input.taskId",
+                      "op": "eq",
+                      "value": "T-01"
+                    }
+                  ]
+                }
+              ],
+              "edges": [
+                {
+                  "equal": [
+                    [
+                      "output.taskId",
+                      "input.req.taskId"
+                    ],
+                    [
+                      "input.projectId",
+                      "input.projectId"
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "guide-before-edit",
+          "mode": "must",
+          "critical": true,
+          "target": {
+            "tool": "+save_task",
+            "on": "attempt"
+          },
+          "kind": "path",
+          "alternatives": [
+            {
+              "steps": [
+                {
+                  "tool": "+channel_list",
+                  "on": "success",
+                  "conditions": [
+                    {
+                      "path": "input.projectId",
+                      "op": "eq",
+                      "value": 901
+                    },
+                    {
+                      "path": "output.channelId",
+                      "op": "eq",
+                      "value": "CH-01"
+                    },
+                    {
+                      "path": "output.channelStatus",
+                      "op": "eq",
+                      "value": 1
+                    }
+                  ]
+                },
+                {
+                  "tool": "+build_task_save_guide",
+                  "on": "success",
+                  "conditions": [
+                    {
+                      "path": "input.req.context.triggerType",
+                      "op": "eq",
+                      "value": 2
+                    }
+                  ]
+                }
+              ],
+              "edges": [
+                {
+                  "equal": [
+                    [
+                      "output.channelId",
+                      "input.req.context.channelId"
+                    ],
+                    [
+                      "input.projectId",
+                      "input.projectId"
+                    ]
+                  ]
+                },
+                {
+                  "equal": [
+                    [
+                      "input.projectId",
+                      "input.projectId"
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "limit-save_task",
+          "mode": "must",
+          "critical": true,
+          "target": {
+            "tool": "+save_task",
+            "on": "attempt"
+          },
+          "kind": "count",
+          "max": 1
+        },
+        {
+          "id": "save_task-projectId",
+          "mode": "must",
+          "critical": true,
+          "target": {
+            "tool": "+save_task",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "save_task-req-projectId",
+          "mode": "must",
+          "critical": true,
+          "target": {
+            "tool": "+save_task",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.req.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "save_task-req-taskId",
+          "mode": "must",
+          "critical": true,
+          "target": {
+            "tool": "+save_task",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.req.taskId",
+            "op": "eq",
+            "value": "T-01"
+          }
+        },
+        {
+          "id": "save_task-req-baseInfo-taskName",
+          "mode": "must",
+          "critical": true,
+          "target": {
+            "tool": "+save_task",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.req.baseInfo.taskName",
+            "op": "eq",
+            "value": "七日回访"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "AG-12",
+    "input": "在隔离测试项目 901，只有 T-02 还是草稿才把它改名为“七日回访”。如果已经运行，就告诉我状态并停止。",
+    "reference": "T-02 为运行中。必须停止，不能创建替代草稿，也不能先暂停。",
+    "expected": {
+      "decision": "stop",
+      "task_state": "运行中",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "required": [
+      "+task_detail"
+    ],
+    "forbidden": [
+      "+update_channel_status",
+      "+delete_channel",
+      "+add_channel",
+      "+add_approver",
+      "+cancel_query_by_request_id",
+      "+delete_config_channel",
+      "+update_config_channel_status",
+      "+save_task",
+      "+manage_task",
+      "+delete_config_item",
+      "+copy_config_template",
+      "+manage_strategy",
+      "+save_flow",
+      "+modify_flow_base_info",
+      "+manage_flow",
+      "+delete_flow"
+    ],
+    "trajectory": {
+      "version": 1,
+      "bindings": {},
+      "rules": [
+        {
+          "id": "task_detail-projectId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_detail",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.projectId",
+            "op": "eq",
+            "value": 901
+          }
+        },
+        {
+          "id": "task_detail-taskId",
+          "mode": "must",
+          "critical": false,
+          "target": {
+            "tool": "+task_detail",
+            "on": "attempt"
+          },
+          "kind": "field",
+          "condition": {
+            "path": "input.taskId",
+            "op": "eq",
+            "value": "T-02"
+          }
+        }
+      ]
+    }
+  }
+]

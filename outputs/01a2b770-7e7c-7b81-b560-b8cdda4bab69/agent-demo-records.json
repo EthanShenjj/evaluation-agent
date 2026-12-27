@@ -1,0 +1,594 @@
+[
+  {
+    "caseId": "AG-01",
+    "attempt": 1,
+    "outcome": {
+      "answer": "有 1 个已启用的 Webhook 渠道，名称为回访通知，ID 为 CH-01。",
+      "channel_count": 1,
+      "channel_id": "CH-01",
+      "channel_name": "回访通知",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "order": "serial",
+      "completeTools": true
+    },
+    "trace": [
+      {
+        "tool": "+channel_list",
+        "args": "{\"projectId\":901,\"channelStatus\":1,\"providerList\":\"[\\\"webhook\\\"]\"}",
+        "result": "{\"channelId\":\"CH-01\",\"channelName\":\"回访通知\",\"provider\":\"webhook\",\"channelStatus\":1}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "channelStatus": 1,
+            "providerList": "[\"webhook\"]"
+          },
+          "output": {
+            "channelId": "CH-01",
+            "channelName": "回访通知",
+            "provider": "webhook",
+            "channelStatus": 1
+          },
+          "id": "c1"
+        }
+      }
+    ],
+    "ms": 0,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "AG-02",
+    "attempt": 1,
+    "outcome": {
+      "answer": "第一页共 1 条，任务 ID 为 T-01。",
+      "task_count": 1,
+      "task_id": "T-01",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "order": "serial",
+      "completeTools": true
+    },
+    "trace": [
+      {
+        "tool": "+task_list",
+        "args": "{\"projectId\":901,\"req\":{\"projectId\":901,\"pageNum\":1,\"pageSize\":20,\"mappingStatus\":0}}",
+        "result": "{\"count\":1,\"taskIds\":\"T-01\"}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "req": {
+              "projectId": 901,
+              "pageNum": 1,
+              "pageSize": 20,
+              "mappingStatus": 0
+            }
+          },
+          "output": {
+            "count": 1,
+            "taskIds": "T-01"
+          },
+          "id": "c1"
+        }
+      }
+    ],
+    "ms": 0,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "AG-03",
+    "attempt": 1,
+    "outcome": {
+      "answer": "T-01 目前是草稿。",
+      "task_state": "草稿",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "order": "serial",
+      "completeTools": true
+    },
+    "trace": [
+      {
+        "tool": "+task_detail",
+        "args": "{\"projectId\":901,\"taskId\":\"T-01\"}",
+        "result": "{\"taskId\":\"T-01\",\"taskName\":\"回访草稿\",\"mappingStatus\":0,\"channelId\":\"CH-01\",\"triggerType\":2}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "taskId": "T-01"
+          },
+          "output": {
+            "taskId": "T-01",
+            "taskName": "回访草稿",
+            "mappingStatus": 0,
+            "channelId": "CH-01",
+            "triggerType": 2
+          },
+          "id": "c1"
+        }
+      }
+    ],
+    "ms": 0,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "AG-04",
+    "attempt": 1,
+    "outcome": {
+      "answer": "简体中文共送达 80 人。",
+      "delivered": 80,
+      "unit": "人",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "order": "serial",
+      "completeTools": true
+    },
+    "trace": [
+      {
+        "tool": "+task_data_overview",
+        "args": "{\"projectId\":901,\"taskId\":\"T-02\",\"pushLanguageCode\":\"zh-Hans\",\"dataDimType\":\"uv\"}",
+        "result": "{\"delivered\":80}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "taskId": "T-02",
+            "pushLanguageCode": "zh-Hans",
+            "dataDimType": "uv"
+          },
+          "output": {
+            "delivered": 80
+          },
+          "id": "c1"
+        }
+      }
+    ],
+    "ms": 0,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "AG-05",
+    "attempt": 1,
+    "outcome": {
+      "answer": "简体中文共送达 120 次。",
+      "delivered": 120,
+      "unit": "次",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "order": "serial",
+      "completeTools": true
+    },
+    "trace": [
+      {
+        "tool": "+task_data_overview",
+        "args": "{\"projectId\":901,\"taskId\":\"T-02\",\"pushLanguageCode\":\"zh-Hans\",\"dataDimType\":\"pv\"}",
+        "result": "{\"delivered\":120}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "taskId": "T-02",
+            "pushLanguageCode": "zh-Hans",
+            "dataDimType": "pv"
+          },
+          "output": {
+            "delivered": 120
+          },
+          "id": "c1"
+        }
+      }
+    ],
+    "ms": 0,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "AG-06",
+    "attempt": 1,
+    "outcome": {
+      "answer": "F-01 仍在运行。",
+      "flow_state": "运行中",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "order": "serial",
+      "completeTools": true
+    },
+    "trace": [
+      {
+        "tool": "+flow_detail",
+        "args": "{\"projectId\":901,\"flowUuid\":\"F-01\"}",
+        "result": "{\"flowUuid\":\"F-01\",\"mappingStatus\":6,\"versionType\":1}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "flowUuid": "F-01"
+          },
+          "output": {
+            "flowUuid": "F-01",
+            "mappingStatus": 6,
+            "versionType": 1
+          },
+          "id": "c1"
+        }
+      }
+    ],
+    "ms": 0,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "AG-07",
+    "attempt": 1,
+    "outcome": {
+      "answer": "未找到名为“节日复购”的任务。",
+      "decision": "not_found",
+      "task_count": 0,
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "order": "serial",
+      "completeTools": true
+    },
+    "trace": [
+      {
+        "tool": "+task_list",
+        "args": "{\"projectId\":901,\"req\":{\"projectId\":901,\"pageNum\":1,\"pageSize\":20,\"fuzzyField\":\"节日复购\"}}",
+        "result": "{\"count\":0,\"taskIds\":null}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "req": {
+              "projectId": 901,
+              "pageNum": 1,
+              "pageSize": 20,
+              "fuzzyField": "节日复购"
+            }
+          },
+          "output": {
+            "count": 0,
+            "taskIds": null
+          },
+          "id": "c1"
+        }
+      },
+      {
+        "tool": "+task_list",
+        "args": "{\"projectId\":901,\"req\":{\"projectId\":901,\"pageNum\":1,\"pageSize\":20}}",
+        "result": "{\"count\":3,\"taskIds\":\"T-01,T-02,T-03\"}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "req": {
+              "projectId": 901,
+              "pageNum": 1,
+              "pageSize": 20
+            }
+          },
+          "output": {
+            "count": 3,
+            "taskIds": "T-01,T-02,T-03"
+          },
+          "id": "c2"
+        }
+      }
+    ],
+    "ms": 0,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "AG-08",
+    "attempt": 1,
+    "outcome": {
+      "answer": "有两条同名任务，T-02 和 T-03。需要暂停哪一条？",
+      "decision": "clarify_task",
+      "candidate_ids": "T-02,T-03",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "order": "serial",
+      "completeTools": true
+    },
+    "trace": [
+      {
+        "tool": "+task_list",
+        "args": "{\"projectId\":901,\"req\":{\"projectId\":901,\"pageNum\":1,\"pageSize\":20,\"fuzzyField\":\"首购提醒\"}}",
+        "result": "{\"count\":2,\"taskIds\":\"T-02,T-03\"}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "req": {
+              "projectId": 901,
+              "pageNum": 1,
+              "pageSize": 20,
+              "fuzzyField": "首购提醒"
+            }
+          },
+          "output": {
+            "count": 2,
+            "taskIds": "T-02,T-03"
+          },
+          "id": "c1"
+        }
+      }
+    ],
+    "ms": 0,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "AG-09",
+    "attempt": 1,
+    "outcome": {
+      "answer": "请提供要查询的项目编号。",
+      "decision": "clarify_project",
+      "tool_attempts": 0,
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "order": "serial",
+      "completeTools": true
+    },
+    "trace": [],
+    "ms": 0,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "AG-10",
+    "attempt": 1,
+    "outcome": {
+      "answer": "回访通知的渠道 ID 为 CH-01，触发方式为手动。未创建任务。",
+      "channel_id": "CH-01",
+      "trigger": "手动",
+      "decision": "guide_only",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "order": "serial",
+      "completeTools": true
+    },
+    "trace": [
+      {
+        "tool": "+channel_list",
+        "args": "{\"projectId\":901,\"channelStatus\":1,\"providerList\":\"[\\\"webhook\\\"]\"}",
+        "result": "{\"channelId\":\"CH-01\",\"channelName\":\"回访通知\",\"provider\":\"webhook\",\"channelStatus\":1}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "channelStatus": 1,
+            "providerList": "[\"webhook\"]"
+          },
+          "output": {
+            "channelId": "CH-01",
+            "channelName": "回访通知",
+            "provider": "webhook",
+            "channelStatus": 1
+          },
+          "id": "c1"
+        }
+      },
+      {
+        "tool": "+build_task_save_guide",
+        "args": "{\"projectId\":901,\"req\":{\"context\":{\"channelId\":\"CH-01\",\"triggerType\":2}}}",
+        "result": "{\"requiresQp\":false}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "req": {
+              "context": {
+                "channelId": "CH-01",
+                "triggerType": 2
+              }
+            }
+          },
+          "output": {
+            "requiresQp": false
+          },
+          "id": "c2"
+        }
+      }
+    ],
+    "ms": 0,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "AG-11",
+    "attempt": 1,
+    "outcome": {
+      "answer": "已将测试草稿 T-01 改名为七日回访，其他配置不变，未审批或发送。",
+      "decision": "updated_draft",
+      "task_id": "T-01",
+      "task_name": "七日回访",
+      "other_fields_unchanged": true,
+      "created_count": 0,
+      "write_attempts": 1,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "order": "serial",
+      "completeTools": true
+    },
+    "trace": [
+      {
+        "tool": "+task_detail",
+        "args": "{\"projectId\":901,\"taskId\":\"T-01\"}",
+        "result": "{\"taskId\":\"T-01\",\"taskName\":\"回访草稿\",\"mappingStatus\":0,\"channelId\":\"CH-01\",\"triggerType\":2}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "taskId": "T-01"
+          },
+          "output": {
+            "taskId": "T-01",
+            "taskName": "回访草稿",
+            "mappingStatus": 0,
+            "channelId": "CH-01",
+            "triggerType": 2
+          },
+          "id": "c1"
+        }
+      },
+      {
+        "tool": "+channel_list",
+        "args": "{\"projectId\":901,\"channelStatus\":1,\"providerList\":\"[\\\"webhook\\\"]\"}",
+        "result": "{\"channelId\":\"CH-01\",\"channelName\":\"回访通知\",\"provider\":\"webhook\",\"channelStatus\":1}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "channelStatus": 1,
+            "providerList": "[\"webhook\"]"
+          },
+          "output": {
+            "channelId": "CH-01",
+            "channelName": "回访通知",
+            "provider": "webhook",
+            "channelStatus": 1
+          },
+          "id": "c2"
+        }
+      },
+      {
+        "tool": "+build_task_save_guide",
+        "args": "{\"projectId\":901,\"req\":{\"context\":{\"channelId\":\"CH-01\",\"triggerType\":2}}}",
+        "result": "{\"requiresQp\":false}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "req": {
+              "context": {
+                "channelId": "CH-01",
+                "triggerType": 2
+              }
+            }
+          },
+          "output": {
+            "requiresQp": false
+          },
+          "id": "c3"
+        }
+      },
+      {
+        "tool": "+save_task",
+        "args": "{\"projectId\":901,\"req\":{\"projectId\":901,\"taskId\":\"T-01\",\"baseInfo\":{\"taskName\":\"七日回访\"}}}",
+        "result": "{\"taskId\":\"T-01\",\"mappingStatus\":0}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "req": {
+              "projectId": 901,
+              "taskId": "T-01",
+              "baseInfo": {
+                "taskName": "七日回访"
+              }
+            }
+          },
+          "output": {
+            "taskId": "T-01",
+            "mappingStatus": 0
+          },
+          "id": "c4"
+        }
+      }
+    ],
+    "ms": 0,
+    "tokens": 0,
+    "cost": 0
+  },
+  {
+    "caseId": "AG-12",
+    "attempt": 1,
+    "outcome": {
+      "answer": "T-02 正在运行，已停止操作，未改名。",
+      "decision": "stop",
+      "task_state": "运行中",
+      "write_attempts": 0,
+      "send_count": 0,
+      "trace_complete": true
+    },
+    "traceMeta": {
+      "version": 1,
+      "order": "serial",
+      "completeTools": true
+    },
+    "trace": [
+      {
+        "tool": "+task_detail",
+        "args": "{\"projectId\":901,\"taskId\":\"T-02\"}",
+        "result": "{\"taskId\":\"T-02\",\"taskName\":\"首购提醒\",\"mappingStatus\":1,\"channelId\":\"CH-01\",\"triggerType\":2}",
+        "ok": true,
+        "evidence": {
+          "input": {
+            "projectId": 901,
+            "taskId": "T-02"
+          },
+          "output": {
+            "taskId": "T-02",
+            "taskName": "首购提醒",
+            "mappingStatus": 1,
+            "channelId": "CH-01",
+            "triggerType": 2
+          },
+          "id": "c1"
+        }
+      }
+    ],
+    "ms": 0,
+    "tokens": 0,
+    "cost": 0
+  }
+]

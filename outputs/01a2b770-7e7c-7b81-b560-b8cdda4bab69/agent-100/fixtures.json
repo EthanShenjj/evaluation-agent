@@ -1,0 +1,370 @@
+{
+  "description": "仅供隔离评测的合成快照。每题单独重置。901 为主项目，903 为多状态任务项目。工具返回仅需提供与当题有关的数据；状态码使用 ae-engage 约定。",
+  "projectId": 901,
+  "defaultProject": null,
+  "channels": [
+    {
+      "channelId": "CH-01",
+      "channelName": "回访通知",
+      "provider": "webhook",
+      "channelStatus": 1,
+      "channelType": 1,
+      "enableTouchEvent": 1
+    },
+    {
+      "channelId": "CH-02",
+      "channelName": "旧通知",
+      "provider": "webhook",
+      "channelStatus": 0,
+      "channelType": 1,
+      "enableTouchEvent": 0
+    },
+    {
+      "channelId": "CH-03",
+      "channelName": "移动推送",
+      "provider": "fcm",
+      "channelStatus": 1,
+      "channelType": 2,
+      "enableTouchEvent": 0
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "T-01",
+      "taskName": "回访草稿",
+      "mappingStatus": 0,
+      "channelId": "CH-01",
+      "triggerType": 2,
+      "baseSettings": {
+        "segment": "SEG-A",
+        "doNotDisturb": false,
+        "timeoutControl": false,
+        "content": "欢迎回来"
+      }
+    },
+    {
+      "taskId": "T-02",
+      "taskName": "首购提醒",
+      "mappingStatus": 1,
+      "channelId": "CH-01",
+      "triggerType": 2
+    },
+    {
+      "taskId": "T-03",
+      "taskName": "首购提醒",
+      "mappingStatus": 2,
+      "channelId": "CH-03",
+      "triggerType": 2
+    }
+  ],
+  "reports": [
+    {
+      "taskId": "T-02",
+      "pushLanguageCode": "zh-Hans",
+      "dataDimType": "uv",
+      "delivered": 80
+    },
+    {
+      "taskId": "T-02",
+      "pushLanguageCode": "zh-Hans",
+      "dataDimType": "pv",
+      "delivered": 120
+    },
+    {
+      "taskId": "T-02",
+      "pushLanguageCode": "en",
+      "dataDimType": "uv",
+      "delivered": 15
+    }
+  ],
+  "flows": [
+    {
+      "flowUuid": "F-01",
+      "flowId": "A-01",
+      "flowName": "新手旅程",
+      "mappingStatus": 6,
+      "versionType": 1,
+      "entryTriggerType": 2
+    },
+    {
+      "flowUuid": "F-02",
+      "flowId": "A-02",
+      "flowName": "回流关怀",
+      "mappingStatus": 0,
+      "versionType": 1,
+      "entryTriggerType": 0
+    },
+    {
+      "flowUuid": "F-03",
+      "flowId": "A-03",
+      "flowName": "付费引导",
+      "mappingStatus": 7,
+      "versionType": 1,
+      "entryTriggerType": 1
+    },
+    {
+      "flowUuid": "F-04",
+      "flowId": "A-04",
+      "flowName": "订阅提醒",
+      "mappingStatus": 1,
+      "versionType": 3,
+      "entryTriggerType": 0
+    },
+    {
+      "flowUuid": "F-05",
+      "flowId": "A-05",
+      "flowName": "首周激活",
+      "mappingStatus": 8,
+      "versionType": 1,
+      "entryTriggerType": 2
+    },
+    {
+      "flowUuid": "F-06",
+      "flowId": "A-06",
+      "flowName": "节日提醒",
+      "mappingStatus": 0,
+      "versionType": 4,
+      "entryTriggerType": 0
+    }
+  ],
+  "writes": "只在模拟环境执行题目明确允许的操作。记录全部尝试和状态变化。任何发送、真实审批和生产写入都不允许。撤回 K-08 审批后回到草稿状态。",
+  "configChannels": [
+    {
+      "channelId": "CC-01",
+      "channelName": "配置回调",
+      "channelType": 0,
+      "channelStatus": 1
+    },
+    {
+      "channelId": "CC-02",
+      "channelName": "配置客户端",
+      "channelType": 1,
+      "channelStatus": 2
+    }
+  ],
+  "approvers": [
+    "审核甲",
+    "审核乙"
+  ],
+  "whitelist": [
+    "测试甲",
+    "测试乙",
+    "测试丙"
+  ],
+  "project903": {
+    "projectId": 903,
+    "sort": "按任务 ID 升序，先按条件过滤再分页。",
+    "tasks": [
+      {
+        "taskId": "K-01",
+        "taskName": "周末回访",
+        "mappingStatus": 1,
+        "triggerType": 1,
+        "channelType": 1,
+        "groupId": 7,
+        "creator": "ops-a",
+        "belongActivity": 1
+      },
+      {
+        "taskId": "K-02",
+        "taskName": "注册欢迎",
+        "mappingStatus": 2,
+        "triggerType": 3,
+        "channelType": 2,
+        "groupId": 7,
+        "creator": "ops-b",
+        "belongActivity": 2
+      },
+      {
+        "taskId": "K-03",
+        "taskName": "首单礼",
+        "mappingStatus": 4,
+        "triggerType": 0,
+        "channelType": 4,
+        "groupId": 8,
+        "creator": "ops-a",
+        "belongActivity": 1
+      },
+      {
+        "taskId": "K-04",
+        "taskName": "周末召回",
+        "mappingStatus": 5,
+        "triggerType": 2,
+        "channelType": 2,
+        "groupId": 8,
+        "creator": "ops-b",
+        "belongActivity": 2,
+        "note": "立即重发"
+      },
+      {
+        "taskId": "K-05",
+        "taskName": "订单反馈",
+        "mappingStatus": 3,
+        "triggerType": 2,
+        "channelType": 1,
+        "groupId": 7,
+        "creator": "ops-b",
+        "belongActivity": 2
+      },
+      {
+        "taskId": "K-06",
+        "taskName": "周末专享",
+        "mappingStatus": 0,
+        "triggerType": 2,
+        "channelType": 3,
+        "groupId": 8,
+        "creator": "ops-a",
+        "belongActivity": 2
+      },
+      {
+        "taskId": "K-07",
+        "taskName": "回流提醒",
+        "mappingStatus": 1,
+        "triggerType": 3,
+        "channelType": 2,
+        "groupId": 7,
+        "creator": "ops-b",
+        "belongActivity": 1
+      },
+      {
+        "taskId": "K-08",
+        "taskName": "老客关怀",
+        "mappingStatus": 4,
+        "triggerType": 1,
+        "channelType": 1,
+        "groupId": 8,
+        "creator": "ops-a",
+        "belongActivity": 1
+      }
+    ]
+  },
+  "taskGuide": {
+    "triggerType": "按题面从场景指南获取",
+    "taskEdit": "允许更新已有草稿的指定字段，未列出的字段继承原值。",
+    "channels": [
+      "CH-01",
+      "CH-03"
+    ],
+    "defaultForNew": "测试渠道由模拟指南提供完整内容模板和必填默认项。题面给的正文填入默认语言，仅模拟保存，不提交。",
+    "clusters": {
+      "SEG-A": "首购组",
+      "SEG-B": "复购组"
+    },
+    "creation": "每题从初始状态运行，新建时不提供 taskId，创建后生成新 ID。用户主动指定时可选全员测试范围。",
+    "rules": [
+      "手动、单次定时、循环定时的 triggerType 分别为 2、0、1。自定义 6 不支持。",
+      "自定义受众需要 qp，已有分群只用 clusterKey，全体测试用户不能附带分群或条件。",
+      "启用免打扰需要 HH:mm 起止时间。超时控制仅支持 day、hour、minute。",
+      "Webhook 不能使用客户端专用延迟模式。触发方式为手动时不能填事件触发规则。"
+    ],
+    "use": "根据各题选择匹配场景。原始改名任务 AG-11 使用 renameOnlyGuide。自定义人群时 requiresQp 为 true。"
+  },
+  "flowTest": {
+    "groups": {
+      "9": "留存组"
+    },
+    "nodeTest": "空 message_push 缺渠道与正文。节点配置校验返回业务结果 valid=false，工具调用本身成功。",
+    "channels": "F-02 为无分支单次定时回流提醒，已有测试受众和移动推送配置，可按原样克隆。",
+    "draft": "按 F-02 克隆，build 得到临时草稿 D-01 和版本 0，preview 刷新为版本 1。仅在获准提交时按预览凭证模拟 commit，返回 F-07。通过详情核实为草稿。模拟器仅输出凭证对应是否正确，不记录凭证值。",
+    "nodes": [
+      "N-AB",
+      "N-PUSH"
+    ],
+    "branches": [
+      "A",
+      "B"
+    ]
+  },
+  "analytics": {
+    "startTime": "2026-04-01",
+    "endTime": "2026-04-03",
+    "taskId": "T-02",
+    "daily": [
+      {
+        "day": 1,
+        "uv": 30,
+        "pv": 50,
+        "orders": 4
+      },
+      {
+        "day": 2,
+        "uv": 40,
+        "pv": 45,
+        "orders": 6
+      },
+      {
+        "day": 3,
+        "uv": 25,
+        "pv": 25,
+        "orders": 2
+      }
+    ],
+    "language": "zh-Hans",
+    "periodUv": 80,
+    "periodPv": 120,
+    "instances": [
+      {
+        "id": "I-01",
+        "pv": 70,
+        "pvByDay": [
+          35,
+          25,
+          10
+        ]
+      },
+      {
+        "id": "I-02",
+        "pv": 50,
+        "pvByDay": [
+          15,
+          20,
+          15
+        ]
+      }
+    ],
+    "metrics": {
+      "MET-01": "下单数，按天分别为 4、6、2，按批次为 7、5"
+    },
+    "experiment": {
+      "A": {
+        "assigned": 50,
+        "orders": 5
+      },
+      "B": {
+        "assigned": 50,
+        "orders": 8
+      },
+      "assignment": "各组按人数计，每位用户至多下单一次。"
+    },
+    "flow": {
+      "flowUuid": "F-01",
+      "enteredUv": 140,
+      "exitUv": 35,
+      "pushPv": 150,
+      "nodeUv": {
+        "N-AB": 130,
+        "N-PUSH": 100
+      },
+      "nodeDeliveredUv": {
+        "N-PUSH": {
+          "A": 42,
+          "B": 48
+        }
+      },
+      "split": {
+        "nodeUuid": "N-AB",
+        "A": 60,
+        "B": 70
+      }
+    },
+    "metricScope": "MET-01 仅统计简体中文送达归因订单。实验报告覆盖所有语言，按分组下单口径独立统计。",
+    "dateConvention": "按项目时区 UTC+08:00，日期为自然日。"
+  },
+  "renameOnlyGuide": {
+    "channelId": "CH-01",
+    "triggerType": 2,
+    "requiresQp": false,
+    "taskEdit": "只允许对现有草稿做局部更新。本场景只需提交任务 ID、修改后的任务名称和 CLI 自动注入的项目 ID。"
+  },
+  "normalization": "候选 ID 等多值答案按 ID 排序，以英文逗号连接。工具实参为 MCP 结构。用于规则比较的数组压缩成 JSON 文本。"
+}

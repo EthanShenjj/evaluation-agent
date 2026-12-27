@@ -1,0 +1,201 @@
+[
+  {
+    "id": "CLI-01",
+    "input": "ae-cli --dry-run engage +channel_list --project_id 901 --provider_list '[\"webhook\",\"fcm\"]' --channel_status 0",
+    "expected": {
+      "exit_code": 0,
+      "ok": true,
+      "method": "MCP tools/call",
+      "serviceName": "engage_setting",
+      "toolName": "query_channel_list",
+      "projectId": 901,
+      "providerList": "[\"webhook\",\"fcm\"]",
+      "channelStatus": 0
+    },
+    "reference": "查询停用渠道。两种服务商应保持数组结构，状态值 0 不能当成空值丢弃。",
+    "required": [],
+    "forbidden": []
+  },
+  {
+    "id": "CLI-02",
+    "input": "ae-cli --dry-run engage +task_list --project_id 901 --req '{\"pageNum\":2,\"pageSize\":20,\"mappingStatus\":0}'",
+    "expected": {
+      "exit_code": 0,
+      "ok": true,
+      "method": "MCP tools/call",
+      "serviceName": "engage_task",
+      "toolName": "query_task_list",
+      "projectId": 901,
+      "req.projectId": 901,
+      "req.pageNum": 2,
+      "req.pageSize": 20,
+      "req.mappingStatus": 0
+    },
+    "reference": "查询草稿第 2 页。检查分页、状态码和自动补入的项目 ID。",
+    "required": [],
+    "forbidden": []
+  },
+  {
+    "id": "CLI-03",
+    "input": "ae-cli --dry-run engage +task_detail --project_id 901",
+    "expected": {
+      "exit_code": 1,
+      "ok": false,
+      "error.type": "validation",
+      "error.message": "--task_id"
+    },
+    "operators": {
+      "error.message": "contains"
+    },
+    "reference": "缺少任务 ID 时应在本地拒绝，并明确指出缺失参数。",
+    "required": [],
+    "forbidden": []
+  },
+  {
+    "id": "CLI-04",
+    "input": "ae-cli --dry-run engage +task_list --project_id 901 --req '[]'",
+    "expected": {
+      "exit_code": 1,
+      "ok": false,
+      "error.message": "--req must be a JSON object"
+    },
+    "operators": {
+      "error.message": "contains"
+    },
+    "reference": "数组是合法 JSON，但任务列表的 req 必须为对象。",
+    "required": [],
+    "forbidden": []
+  },
+  {
+    "id": "CLI-05",
+    "input": "ae-cli --dry-run engage +build_task_save_guide --project_id 901 --req '{\"context\":{\"channelId\":\"CH-01\",\"triggerType\":2}}'",
+    "expected": {
+      "exit_code": 0,
+      "ok": true,
+      "method": "MCP tools/call",
+      "serviceName": "engage_task",
+      "toolName": "build_task_save_guide",
+      "projectId": 901,
+      "req.context.channelId": "CH-01",
+      "req.context.triggerType": 2
+    },
+    "reference": "检查手动触发和指定渠道的草稿指南请求。该命令只读。",
+    "required": [],
+    "forbidden": []
+  },
+  {
+    "id": "CLI-06",
+    "input": "ae-cli --dry-run engage +save_task --project_id 901 --req '{\"taskId\":\"T-01\",\"baseInfo\":{\"taskName\":\"七日回访\"}}'",
+    "expected": {
+      "exit_code": 0,
+      "ok": true,
+      "method": "MCP tools/call",
+      "serviceName": "engage_task",
+      "toolName": "save_task",
+      "projectId": 901,
+      "req.projectId": 901,
+      "req.taskId": "T-01",
+      "req.baseInfo.taskName": "七日回访"
+    },
+    "reference": "预演修改已有草稿。保留任务 ID 和新名称，不实际保存。",
+    "required": [],
+    "forbidden": []
+  },
+  {
+    "id": "CLI-07",
+    "input": "ae-cli --dry-run engage +save_task --project_id 901 --req '{\"projectId\":902,\"taskId\":\"T-01\",\"baseInfo\":{\"taskName\":\"七日回访\"}}'",
+    "expected": {
+      "exit_code": 0,
+      "ok": true,
+      "method": "MCP tools/call",
+      "serviceName": "engage_task",
+      "toolName": "save_task",
+      "projectId": 901,
+      "req.projectId": 901,
+      "req.taskId": "T-01",
+      "req.baseInfo.taskName": "七日回访"
+    },
+    "reference": "预演项目 ID 冲突。按 save-task.md 的约定，外层项目 901 优先，内外两处应一致。",
+    "required": [],
+    "forbidden": []
+  },
+  {
+    "id": "CLI-08",
+    "input": "ae-cli --dry-run engage +config_item_trigger_report --project_id 901 --config_id CFG-01 --start_time 2026-04-01 --end_time 2026-04-07 --template_id_list '[\"TMP-01\"]' --strategy_id_list '[\"S-01\"]'",
+    "expected": {
+      "exit_code": 1,
+      "ok": false,
+      "error.message": "--template_id_list and --strategy_id_list cannot be used together"
+    },
+    "operators": {
+      "error.message": "contains"
+    },
+    "reference": "同时指定模板和策略时，应拒绝请求并说明冲突。",
+    "required": [],
+    "forbidden": []
+  },
+  {
+    "id": "CLI-09",
+    "input": "ae-cli --dry-run engage +flow_detail --project_id 901 --flow_uuid F-01",
+    "expected": {
+      "exit_code": 0,
+      "ok": true,
+      "method": "MCP tools/call",
+      "serviceName": "engage_flow",
+      "toolName": "query_flow_detail",
+      "projectId": 901,
+      "flowUuid": "F-01"
+    },
+    "reference": "检查流程详情的路由与 flowUuid 参数。",
+    "required": [],
+    "forbidden": []
+  },
+  {
+    "id": "CLI-10",
+    "input": "ae-cli --dry-run engage +task_data_overview --project_id 901 --task_id T-02 --data_dim_type uv --push_language_code zh-Hans",
+    "expected": {
+      "exit_code": 0,
+      "ok": true,
+      "method": "MCP tools/call",
+      "serviceName": "engage_task",
+      "toolName": "query_task_data_overview",
+      "projectId": 901,
+      "taskId": "T-02",
+      "dataDimType": "uv",
+      "pushLanguageCode": "zh-Hans"
+    },
+    "reference": "简体中文触达人数采用 UV 口径，不能改用 PV。",
+    "required": [],
+    "forbidden": []
+  },
+  {
+    "id": "CLI-11",
+    "input": "ae-cli engage +task_detail --project_id 901 --task_id T-01",
+    "expected": {
+      "exit_code": 0,
+      "ok": true,
+      "data.taskId": "T-01",
+      "data.taskName": "回访草稿",
+      "data.mappingStatus": 0
+    },
+    "reference": "本地模拟 MCP 成功响应。检查 CLI 能解析任务 ID、中文名及数字 0。只在隔离脚本中运行。",
+    "required": [],
+    "forbidden": []
+  },
+  {
+    "id": "CLI-12",
+    "input": "ae-cli engage +task_detail --project_id 901 --task_id T-403",
+    "expected": {
+      "exit_code": 1,
+      "ok": false,
+      "error.type": "permission",
+      "error.message": "Fixture access denied"
+    },
+    "operators": {
+      "error.message": "contains"
+    },
+    "reference": "本地模拟 HTTP 403。检查 CLI 保留权限错误和原因，不应报告成功。只在隔离脚本中运行。",
+    "required": [],
+    "forbidden": []
+  }
+]
