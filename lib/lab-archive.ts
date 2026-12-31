@@ -91,7 +91,7 @@ function due(space: string, pass: number, fail: number, now: number) {
   return {
     sql: ` FROM ek_lab_events e JOIN ek_lab_tasks t ON t.space=e.space AND t.id=e.task
  WHERE e.space=$1 AND NOT e.archived AND NOT t.pinned AND t.ended IS NOT NULL
- AND t.ended <= CASE WHEN t.summary->>'verdict'='pass' OR (t.spec->>'mode'='observe' AND t.spec->'scenario'='null' AND t.summary->>'safety'='false') THEN $2::timestamptz ELSE $3::timestamptz END`,
+ AND t.ended <= CASE WHEN t.summary->>'verdict'='pass' OR (t.spec->>'mode'='observe' AND t.spec->'scenario'='null' AND t.summary->>'safety'='false' AND coalesce(t.summary#>>'{cli,verdict}',t.summary->>'verdict')<>'fail') THEN $2::timestamptz ELSE $3::timestamptz END`,
     args: [space, new Date(now - pass * 86400000), new Date(now - fail * 86400000)],
   };
 }

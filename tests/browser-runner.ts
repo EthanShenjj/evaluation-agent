@@ -38,6 +38,8 @@ async function testBrowser() {
       tracing: "tracing",
       lab: "lab_runner",
       labui: "lab_ui",
+      workbuddy: "workbuddy_ui",
+      sessions: "workbuddy_sessions_ui",
     };
     const selected = process.argv.includes("--ae-readonly")
       ? [["probe", "ae_readonly"]]

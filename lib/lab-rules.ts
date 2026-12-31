@@ -180,7 +180,7 @@ export function comparison(
   let excluded = 0;
   for (const row of rows) {
     const { spec: s, summary: g } = row;
-    if (s.mode !== "observe" || !g || !s.scenario || !row.ended) {
+    if (s.mode !== "observe" || s.cohort === "PATH 自检" || !g || !s.scenario || !row.ended) {
       excluded++;
       continue;
     }

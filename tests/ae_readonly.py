@@ -87,3 +87,36 @@ with tempfile.TemporaryDirectory(dir=root) as sandbox:
         assert task["summary"]["verdict"] == "pending"
         assert token not in json.dumps(evidence)
     print("Local AE CLI passed: version and command help. No business access.")
+
+    # Check the actual AE executable through the same temporary PATH used by
+    # the macOS launcher. No GUI startup or command that accesses business data.
+    if sys.platform == "darwin" and Path("/Applications/WorkBuddy.app").is_dir():
+        request(
+            url,
+            route,
+            dict(type="configure", observe=True, hosts=["workbuddy"], tools=["ae-cli"]),
+        )
+        workspace = Path(sandbox) / "isolated-workspace"
+        workspace.mkdir()
+        command = [
+            sys.executable,
+            "-m",
+            "runner.workbuddy",
+            "--workspace",
+            str(workspace),
+            "--state",
+            sandbox,
+            "--ae-cli",
+            program,
+            "--check",
+        ]
+        result = subprocess.run(
+            command, env=env, timeout=25, capture_output=True, text=True
+        )
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        all_rows = request(url, route)["items"]
+        (probe,) = [r for r in all_rows if r["spec"].get("cohort") == "PATH 自检"]
+        assert probe["summary"]["cli"]["verdict"] == "pass"
+        assert probe["summary"]["verdict"] == "pending"
+        assert probe["spec"]["host"] == "workbuddy"
+        print("WorkBuddy PATH real CLI version probe passed", probe["spec"]["version"])

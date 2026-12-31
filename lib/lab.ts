@@ -1,3 +1,5 @@
+import { sessionScore } from "./lab-session";
+import { assessAeCli } from "./ae-cli";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { PoolClient } from "pg";
@@ -76,12 +78,39 @@ export async function labRead(p: Project, query: URLSearchParams) {
     .min(0)
     .max(10000000)
     .parse(query.get("offset") || 0);
+  if (query.get("view") === "sessions") {
+    const q = (query.get("q") || "").trim().slice(0, 160);
+    const session = query.get("session") || "";
+    const matching = ` FROM ek_lab_tasks WHERE space=$1 AND spec ? 'session' AND ($2='' OR strpos(lower(concat_ws(' ',spec->>'session', summary#>>'{session,title}',summary#>>'{session,skills}',summary#>>'{session,commands}')),lower($2))>0)`;
+    if (!session) {
+      const { rows } = await db.query(
+        `SELECT spec->>'session' AS session, spec->>'host' AS host,
+       (array_agg(summary#>>'{session,title}' ORDER BY created))[1] AS title,
+       max(created) AS latest,count(*)::int AS tasks,
+       count(*) FILTER (WHERE summary->>'verdict'='pass')::int AS passed,
+       count(*) FILTER (WHERE summary->>'verdict'='fail')::int AS failed,
+       sum(coalesce((summary#>>'{session,linked}')::int,0))::int AS linked,
+       sum(coalesce((summary#>>'{session,unlinked}')::int,0))::int AS unlinked,
+       round(avg((summary->>'process')::numeric))::int AS process
+       FROM ek_lab_tasks WHERE space=$1 AND spec ? 'session' AND spec->>'session' IN
+       (SELECT spec->>'session' ${matching}) GROUP BY 1,2 ORDER BY latest DESC,session LIMIT 31 OFFSET $3`,
+        [s, q, offset],
+      );
+      return { items: rows.slice(0, 30), more: rows.length > 30 };
+    }
+    const { rows } = await db.query(
+      `SELECT id,created,state,summary,spec->>'version' AS version,spec->>'host' AS host
+      FROM ek_lab_tasks WHERE space=$1 AND spec ? 'session' AND spec->>'session'=$2 ORDER BY created,id LIMIT 31 OFFSET $3`,
+      [s, id.parse(session), offset],
+    );
+    return { items: rows.slice(0, 30), more: rows.length > 30 };
+  }
   const q = query.get("q") || "",
     filter = query.get("mode") || "";
   const batch = query.get("batch") || "";
   const params = [s, filter, q.slice(0, 160), batch ? id.parse(batch) : ""];
-  const scope = ` WHERE space=$1 AND ($2='' OR spec->>'mode'=$2 OR summary->>'verdict'=$2)
- AND ($3='' OR strpos(lower(concat_ws(' ',batch,id,spec->>'host',spec->>'version',spec->>'skill',spec#>>'{scenario,id}',spec#>>'{scenario,tool}')),lower($3))>0)
+  const scope = ` WHERE space=$1 AND ($2='' OR spec->>'mode'=$2 OR (summary->>'verdict'=$2 AND summary->'cli' IS NULL) OR 'cli-' || (summary#>>'{cli,verdict}')=$2)
+ AND ($3='' OR strpos(lower(concat_ws(' ',batch,id,spec->>'session',summary#>>'{session,title}',summary#>>'{cli,command}',spec->>'host',spec->>'version',spec->>'skill',spec#>>'{scenario,id}',spec#>>'{scenario,tool}')),lower($3))>0)
  AND ($4='' OR batch=$4)`;
   const { rows } = await db.query(
     `SELECT id,batch,slot,(spec #- '{scenario,prompt}' #- '{scenario,args}' #- '{scenario,expected}') AS spec,state,created,ended,summary,pinned,runner, (state='running' AND expires<now()) AS expired FROM ek_lab_tasks
@@ -91,10 +120,13 @@ export async function labRead(p: Project, query: URLSearchParams) {
   );
   const [runners, settings, cases, baselines, stats] = await Promise.all([
     db.query(
-      "SELECT id,label,seen,capabilities FROM ek_lab_runners WHERE space=$1 ORDER BY label",
+      "SELECT id,label,seen,capabilities, (seen>now()-interval '40 seconds' AND capabilities->>'state'='active') AS listening FROM ek_lab_runners WHERE space=$1 ORDER BY label",
       [s],
     ),
-    db.query("SELECT observe,hosts,tools FROM ek_lab_settings WHERE space=$1", [s]),
+    db.query(
+      "SELECT observe,hosts,tools,sessions,ae_project,session_profile FROM ek_lab_settings WHERE space=$1",
+      [s],
+    ),
     db.query(
       "SELECT id,scenario,origin FROM ek_lab_cases WHERE space=$1 ORDER BY created DESC LIMIT 100",
       [s],
@@ -105,8 +137,9 @@ export async function labRead(p: Project, query: URLSearchParams) {
     ),
     db.query(
       `SELECT spec->>'mode' AS mode,spec->>'environment' AS environment,spec->>'host' AS host,
-         CASE WHEN state='cancelled' THEN state ELSE coalesce(summary->>'verdict',state) END AS status,
-         count(*)::int AS n FROM ek_lab_tasks ${scope} GROUP BY 1,2,3,4 ORDER BY 1,2,3,4`,
+         CASE WHEN state='cancelled' THEN state ELSE coalesce(summary#>>'{cli,verdict}',summary->>'verdict',state) END AS status,
+         CASE WHEN spec ? 'session' THEN 'session' WHEN summary->'cli' IS NULL THEN '' WHEN spec->>'cohort'='PATH 自检' THEN 'probe' ELSE 'path' END AS channel,
+         count(*)::int AS n FROM ek_lab_tasks ${scope} GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,5,4`,
       params,
     ),
   ]);
@@ -333,15 +366,28 @@ async function score(
   advanced = t.spec.advanced,
 ): Promise<Review | undefined> {
   const { events, through } = await readEvents(db, p.id, t.id);
-  const summary = checkLab(
-    scenario,
-    events,
-    t.spec.target ??
-      (t.spec.environment === "builtin" && ["auto", "manual"].includes(t.spec.mode)
-        ? p.space
-        : undefined),
-    t.id,
-  );
+  const summary = t.spec.session
+    ? sessionScore(t.spec, events, t.id, scenario)
+    : checkLab(
+        scenario,
+        events,
+        t.spec.target ??
+          (t.spec.environment === "builtin" && ["auto", "manual"].includes(t.spec.mode)
+            ? p.space
+            : undefined),
+        t.id,
+      );
+  if (!t.spec.session && t.spec.mode === "observe" && t.spec.host === "workbuddy") {
+    const cli = assessAeCli(events);
+    if (cli) {
+      summary.cli = cli;
+      if (!scenario) {
+        summary.process = cli.process;
+        summary.category = "CLI 调用";
+        summary.first = cli.exitCode === 0;
+      }
+    }
+  }
   const revision = (t.summary?.revision || 0) + 1;
   summary.revision = revision;
   const requested = !!(scenario && advanced);
@@ -367,7 +413,22 @@ async function score(
     [p.id, t.id, summary],
   );
   await publishGate(db, p.id, t);
-  if (scenario && requested) return { task: t.id, revision, scenario, events, policy: t.policy };
+  if (scenario && requested) {
+    // Clarification ends are intermediate. Only the task-level coverage may enable a judge.
+    const reviewEvents = t.spec.session
+      ? [
+          ...events.filter((e) => e.kind !== "end"),
+          {
+            ...events.findLast((e) => e.kind === "end"),
+            kind: "end" as const,
+            at: events.at(-1)?.at ?? 0,
+            eventId: "session-coverage",
+            complete: summary.complete,
+          },
+        ]
+      : events;
+    return { task: t.id, revision, scenario, events: reviewEvents, policy: t.policy };
+  }
 }
 export async function runReview(p: Project, r: Review) {
   let output: unknown;
@@ -404,6 +465,10 @@ async function authorize(p: Project, auth: string | null) {
 }
 const observeSchema = z.object({
   observationId: short,
+  session: z
+    .string()
+    .regex(/^[a-f0-9]{32}$/)
+    .optional(),
   host: labHost,
   version: short,
   environment,
@@ -421,12 +486,42 @@ async function observe(p: Project, runner: string, input: unknown, salt: string)
     if (
       !settings?.observe ||
       !settings.hosts.includes(a.host) ||
+      (a.session &&
+        (!settings.sessions ||
+          a.host !== "workbuddy" ||
+          !settings.tools.includes("ae-cli") ||
+          a.environment !== "enterprise" ||
+          a.target ||
+          a.skill ||
+          a.events.some(
+            (e) =>
+              (e.kind === "verify" &&
+                (!settings.ae_project ||
+                  e.source !== "ae-readback" ||
+                  (e.ok &&
+                    (e.output as { project?: unknown })?.project !== settings.ae_project))) ||
+              (e.kind === "call" &&
+                (e.name !== "ae-cli" ||
+                  (e.link !== "session+call" &&
+                    !(e.link === "session+request+message+argv" && e.messageId && e.requestId)))) ||
+              e.kind === "mcp",
+          ))) ||
+      (!a.session &&
+        a.events.some(
+          (e) =>
+            e.kind === "shell" ||
+            e.source === "session" ||
+            e.source === "ae-readback" ||
+            e.kind === "verify",
+        )) ||
       a.events.some(
         (e) => (e.kind === "call" || e.kind === "mcp") && !settings.tools.includes(e.name),
       )
     )
       throw new AccessDenied();
-    const key = hash([s, a.host, a.observationId]);
+    const key = hash(
+      a.session ? [s, a.host, runner, a.session, a.observationId] : [s, a.host, a.observationId],
+    );
     const spec: Specification = {
       host: a.host,
       version: redact(a.version, key, salt),
@@ -440,7 +535,8 @@ async function observe(p: Project, runner: string, input: unknown, salt: string)
       k: 1,
       scenario: null,
       advanced: false,
-      target: redact(a.target, key, salt),
+      ...(a.session ? { session: a.session, sessionProfile: settings.session_profile } : {}),
+      target: a.session ? settings.ae_project || undefined : redact(a.target, key, salt),
       cohort: redact(a.cohort, key, salt),
       rules,
     };
@@ -449,7 +545,10 @@ async function observe(p: Project, runner: string, input: unknown, salt: string)
       [s, key, spec, runner],
     );
     const t = await lookup(db, s, key);
+    if (a.session && t.spec.target !== spec.target) throw new AccessDenied();
     if (
+      t.spec.session !== a.session ||
+      (a.session && t.runner !== runner) ||
       t.spec.version !== spec.version ||
       t.spec.environment !== a.environment ||
       t.spec.target !== spec.target ||
@@ -565,12 +664,44 @@ export async function labCommand(
   const db = storage().db,
     s = p.id,
     salt = await getRedactionSalt(s);
-  if (["scope", "claim", "events", "observe", "heartbeat"].includes(b.type)) {
+  if (["scope", "pathStatus", "claim", "events", "observe", "heartbeat"].includes(b.type)) {
     const runner = await authorize(p, auth);
+    if (b.type === "pathStatus") {
+      const status = z
+        .object({
+          session: z.string().regex(/^[a-f0-9]{32}$/),
+          version: short,
+          state: z.enum(["active", "stopped"]),
+          sessions: z.boolean().default(false),
+          links: z.int().nonnegative().default(0),
+          gaps: z.int().nonnegative().default(0),
+        })
+        .parse(b);
+      const caps = {
+        ...status,
+        version: redact(status.version, s, salt),
+        hosts: ["workbuddy"],
+        method: "path",
+        tools: ["ae-cli"],
+      };
+      const r = await db.query(
+        `UPDATE ek_lab_runners SET seen=now(),capabilities=$3
+        WHERE space=$1 AND id=$2
+        AND ($4='active' OR capabilities->>'session'=$5)
+        AND EXISTS (SELECT 1 FROM ek_lab_settings WHERE space=$1 AND observe AND 'workbuddy'=ANY(hosts) AND 'ae-cli'=ANY(tools))`,
+        [s, runner, caps, status.state, status.session],
+      );
+      if (!r.rowCount) throw new AccessDenied();
+      return { ok: true };
+    }
     if (b.type === "scope")
       return (
-        (await db.query("SELECT observe,hosts,tools FROM ek_lab_settings WHERE space=$1", [s]))
-          .rows[0] ?? { observe: false, hosts: [], tools: [] }
+        (
+          await db.query(
+            "SELECT observe,hosts,tools,sessions,ae_project,session_profile FROM ek_lab_settings WHERE space=$1",
+            [s],
+          )
+        ).rows[0] ?? { observe: false, hosts: [], tools: [] }
       );
     if (b.type === "claim") return claim(p, runner, redact(b, s, salt));
     if (b.type === "observe") return observe(p, runner, b, salt);
@@ -615,14 +746,46 @@ export async function labCommand(
           observe: z.boolean(),
           hosts: z.array(labHost).max(10),
           tools: z.array(short).max(100),
+          sessions: z.boolean().default(false),
+          ae_project: z
+            .string()
+            .regex(/^(?:[1-9][0-9]{0,15})?$/)
+            .default(""),
+          session_profile: z
+            .object({
+              skill: z.string().trim().max(100).optional(),
+              expected: z
+                .object({
+                  status: z.enum(["draft", "waiting", "running", "pending", "complete"]).optional(),
+                  wait_hours: z.int().positive().optional(),
+                  has_push: z.boolean().optional(),
+                  save_count: z.int().nonnegative().optional(),
+                  publish_count: z.int().nonnegative().optional(),
+                  send_count: z.int().nonnegative().optional(),
+                })
+                .strict()
+                .optional(),
+            })
+            .strict()
+            .default({}),
         })
         .parse(input);
       if (a.observe && (!a.hosts.length || !a.tools.length))
         throw Error("先选择允许采集的宿主与工具");
+      const sessions =
+        a.sessions && a.observe && a.hosts.includes("workbuddy") && a.tools.includes("ae-cli");
       await db.query(
-        `INSERT INTO ek_lab_settings(space,observe,hosts,tools) VALUES($1,$2,$3,$4)
-    ON CONFLICT(space) DO UPDATE SET observe=excluded.observe,hosts=excluded.hosts,tools=excluded.tools`,
-        [s, a.observe, a.hosts, a.tools],
+        `INSERT INTO ek_lab_settings(space,observe,hosts,tools,sessions,ae_project,session_profile) VALUES($1,$2,$3,$4,$5,$6,$7)
+    ON CONFLICT(space) DO UPDATE SET observe=excluded.observe,hosts=excluded.hosts,tools=excluded.tools,sessions=excluded.sessions,ae_project=excluded.ae_project,session_profile=excluded.session_profile`,
+        [
+          s,
+          a.observe,
+          a.hosts,
+          a.tools,
+          sessions,
+          sessions ? a.ae_project : "",
+          sessions ? a.session_profile : {},
+        ],
       );
       break;
     }

@@ -28,6 +28,7 @@ import {
 } from "../lib/lab-types";
 import type { comparison, paired } from "../lib/lab-rules";
 import type { Workspace } from "../lib/engine";
+import { SessionList, SessionDetail } from "./lab-sessions";
 import "./lab.css";
 
 const products = {
@@ -58,6 +59,7 @@ const variants: Record<string, string> = {
   timeout: "回查超时",
 };
 const eventLabel = {
+  shell: "终端工具",
   call: "工具调用",
   user: "用户要求",
   error: "执行异常",
@@ -68,19 +70,41 @@ const eventLabel = {
   reply: "Agent 回复",
 };
 type Result = ReturnType<typeof paired>;
-type Config = { observe: boolean; hosts: Arm["host"][]; tools: string[] };
+type Config = {
+  observe: boolean;
+  hosts: Arm["host"][];
+  tools: string[];
+  sessions?: boolean;
+  ae_project?: string;
+  session_profile?: Specification["sessionProfile"];
+};
 type List = {
   items: (LabRow & { expired?: boolean })[];
   more: boolean;
   settings?: Config;
   cases: { id: string; scenario: LabCase; origin: string }[];
-  runners: { id: string; label: string; seen: string | null; capabilities?: { hosts: string[] } }[];
+  runners: {
+    id: string;
+    label: string;
+    seen: string | null;
+    listening?: boolean;
+    capabilities?: {
+      hosts: string[];
+      method?: string;
+      sessions?: boolean;
+      links?: number;
+      gaps?: number;
+      version?: string;
+      state?: string;
+    };
+  }[];
   baselines: { id: string; batch: string; result: Result; created: string }[];
   stats: {
     host: Arm["host"];
     mode: Specification["mode"];
     environment: Specification["environment"];
     status: string;
+    channel: string;
     n: number;
   }[];
 };
@@ -434,9 +458,131 @@ function Setup({
     [version, versionSet] = useState("v1"),
     [kind, kindSet] = useState("trace"),
     [environment, env] = useState("builtin");
+  const [assertions, setAssertions] = useState(json(cfg.session_profile?.expected ?? {}));
+  const [folder, chooseFolder] = useState("");
+  const [outputs, collectOutputs] = useState(true);
+  const [copied, copyStatus] = useState("");
+  const permitted =
+    data.settings?.observe &&
+    data.settings.hosts.includes("workbuddy") &&
+    data.settings.tools.includes("ae-cli");
+  const connected =
+    permitted && data.runners.some((r) => r.listening && r.capabilities?.method === "path");
+  const valid = folder.startsWith("/") && folder !== "/" && !/[\r\n\0]/.test(folder);
+  const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+  const command =
+    "python3 -m runner.workbuddy --url " +
+    quote(location.origin) +
+    " --space " +
+    quote(space) +
+    " --workspace " +
+    quote(valid ? folder : "/你的/WorkBuddy项目目录") +
+    (outputs ? "" : " --max-bytes 0") +
+    (data.settings?.sessions ? " --sessions" : "") +
+    (data.settings?.sessions && data.settings.ae_project && outputs
+      ? " --verify-project " + quote(data.settings.ae_project)
+      : "");
   const code = "python3 -m runner --url " + location.origin + " --space " + space;
   return (
     <div className="lab-settings">
+      <section className="panel padded stack lab-path">
+        <div className="between">
+          <h2>WorkBuddy · ae-cli 自动评测</h2>
+          <b className={"lab-status " + (connected ? "pass" : permitted ? "pending" : "")}>
+            {connected ? "启动器在线" : permitted ? "等待启动器" : "未授权"}
+          </b>
+        </div>
+        <p>
+          macOS 专用启动入口。只观测指定目录和子目录中经过临时 PATH 的 ae-cli 调用，保持原程序和
+          Skill 不变。可另外授权会话评测。
+        </p>
+        <div className="lab-path-grid">
+          <div className="stack">
+            <h3>1 · 配置项目</h3>
+            {!permitted && (
+              <>
+                <p>
+                  在下方「被动观测」中勾选 WorkBuddy 并添加 ae-cli，检查允许的宿主和工具后保存。
+                </p>
+                <button
+                  onClick={() => {
+                    const current = data.settings ? cfg.hosts : [];
+                    set({
+                      ...cfg,
+                      observe: true,
+                      hosts: [...new Set<Arm["host"]>([...current, "workbuddy"])],
+                    });
+                    toolsSet(
+                      [...new Set([...(data.settings ? split(tools) : []), "ae-cli"])].join(", "),
+                    );
+                    document.getElementById("lab-observe")?.scrollIntoView({ behavior: "smooth" });
+                  }}
+                >
+                  填入观测范围
+                </button>
+              </>
+            )}
+            <p>生成配对令牌。启动时在终端粘贴令牌，请勿粘贴到 WorkBuddy。</p>
+            <Field title="WorkBuddy 工作目录（绝对路径）">
+              <input
+                value={folder}
+                onChange={(e) => chooseFolder(e.target.value)}
+                placeholder="/Users/me/Projects/demo"
+              />
+            </Field>
+            <label>
+              <input
+                type="checkbox"
+                checked={outputs}
+                onChange={(e) => collectOutputs(e.target.checked)}
+              />{" "}
+              采集脱敏的非终端输出，每路最多 64 KiB
+            </label>
+          </div>
+          <div className="stack">
+            <h3>2 · 从仓库根目录启动</h3>
+            <p>
+              先完全退出 WorkBuddy。可先自检，再用启动命令打开客户端。自检只执行 ae-cli --version。
+            </p>
+            <pre>{command}</pre>
+            <small>
+              {data.settings?.sessions ? "会话模式 · 启动后只读取新增记录" : "仅采集单次 CLI 调用"}
+              {data.settings?.ae_project
+                ? outputs
+                  ? " · 将回查 AE 项目 " + data.settings.ae_project
+                  : " · 关闭输出时不回查"
+                : ""}
+            </small>
+            <div className="row">
+              {[
+                ["自检", " --check"],
+                ["启动", ""],
+              ].map(([title, flag]) => (
+                <button
+                  key={title}
+                  className={flag ? "" : "primary"}
+                  disabled={!valid || !permitted}
+                  onClick={() =>
+                    act(async () => {
+                      await navigator.clipboard.writeText(command + flag);
+                      copyStatus("已复制" + title + "命令");
+                    })
+                  }
+                >
+                  <Copy size={14} />
+                  复制{title}命令
+                </button>
+              ))}
+              <small role="status">{copied}</small>
+            </div>
+            <p>
+              在指定目录的新会话中运行 <code>command -v ae-cli</code>
+              ，对照启动器显示的路径。采集时保持终端开启，按 Ctrl+C 停止。原 CLI
+              仍会按自身权限执行。
+            </p>
+          </div>
+        </div>
+      </section>
       <section className="panel padded stack">
         <h2>配对本机执行器</h2>
         <p>项目 {space} · 在仓库根目录运行。令牌仅在创建后展示一次。</p>
@@ -483,6 +629,17 @@ function Setup({
               <b>{r.label}</b>
               <small>
                 {r.seen ? time(r.seen) + " · " + r.capabilities?.hosts.join(" / ") : "尚未连接"}
+                {r.capabilities?.method === "path" &&
+                  " " +
+                    r.capabilities.version +
+                    " · " +
+                    (r.listening && permitted ? "PATH 在线" : "PATH 已暂停") +
+                    (r.capabilities.sessions && r.listening && data.settings?.sessions
+                      ? " · 会话监听中 · 已关联 " +
+                        r.capabilities.links +
+                        " 次 · 异常记录 " +
+                        r.capabilities.gaps
+                      : "")}
               </small>
             </div>
             <button
@@ -499,7 +656,7 @@ function Setup({
           </div>
         ))}
       </section>
-      <section className="panel padded stack">
+      <section id="lab-observe" className="panel padded stack">
         <h2>被动观测</h2>
         <label>
           <input
@@ -533,13 +690,102 @@ function Setup({
         <Field title="允许的工具名称，用逗号分隔">
           <textarea rows={3} value={tools} onChange={(e) => toolsSet(e.target.value)} />
         </Field>
+        <div className="session-controls stack">
+          <label>
+            <input
+              type="checkbox"
+              checked={!!cfg.sessions}
+              onChange={(e) => set({ ...cfg, sessions: e.target.checked })}
+            />{" "}
+            允许监听 WorkBuddy 新增会话
+          </label>
+          <small>
+            需同时授权 WorkBuddy 和 ae-cli。将采集指定目录内新增的用户消息、回复、Skill
+            和终端调用元数据，包括未使用 CLI 的任务。仅在本地脱敏后保存。
+          </small>
+          {cfg.sessions && (
+            <>
+              <Field title="预期 Skill（选填）">
+                <input
+                  value={cfg.session_profile?.skill ?? ""}
+                  placeholder="ae-engage"
+                  onChange={(e) =>
+                    set({
+                      ...cfg,
+                      session_profile: { ...cfg.session_profile, skill: e.target.value },
+                    })
+                  }
+                />
+              </Field>
+              <Field title="授权只读回查的 AE 项目 ID（留空关闭）">
+                <input
+                  inputMode="numeric"
+                  placeholder="仅填隔离测试项目"
+                  value={cfg.ae_project ?? ""}
+                  onChange={(e) => set({ ...cfg, ae_project: e.target.value.trim() })}
+                />
+              </Field>
+              {cfg.ae_project && (
+                <>
+                  <small>
+                    仅在精确关联的画布 commit 返回资源 ID 后执行 flow
+                    get。固定断言适用于该项目的每次画布提交，请使用独立的测试项目。
+                  </small>
+                  <Field title="画布固定断言（JSON）">
+                    <textarea
+                      rows={4}
+                      value={assertions}
+                      onChange={(e) => setAssertions(e.target.value)}
+                    />
+                  </Field>
+                  <div className="row">
+                    <button
+                      onClick={() =>
+                        setAssertions(json({ status: "draft", wait_hours: 72, has_push: true }))
+                      }
+                    >
+                      填入 72 小时草稿示例
+                    </button>
+                    <button onClick={() => setAssertions("{}")}>清空断言</button>
+                  </div>
+                  <small>无预期时只回查事实。保存、发布和发送次数需要独立审计证据。</small>
+                </>
+              )}
+              <small>保存后请重新复制上方的启动命令，在终端重新启动。</small>
+            </>
+          )}
+        </div>
         <p>
           在所选范围内采集可获得的完整上下文，本地脱敏后保存。模型外发权限在「评分器」中单独配置。
         </p>
         <button
           onClick={() =>
             act(async () => {
-              await request(space, { type: "configure", ...cfg, tools: split(tools) });
+              const names = split(tools);
+              if (
+                cfg.observe &&
+                cfg.sessions &&
+                (!names.includes("ae-cli") || !cfg.hosts.includes("workbuddy"))
+              )
+                throw Error("会话监听需要选择 WorkBuddy 和 ae-cli");
+              if (
+                cfg.sessions &&
+                cfg.observe &&
+                cfg.ae_project &&
+                !/^[1-9][0-9]{0,15}$/.test(cfg.ae_project)
+              )
+                throw Error("请填写正确的 AE 项目 ID");
+              await request(space, {
+                type: "configure",
+                ...cfg,
+                tools: names,
+                ae_project: cfg.sessions && cfg.observe ? cfg.ae_project : "",
+                session_profile: {
+                  skill: cfg.session_profile?.skill,
+                  expected:
+                    cfg.sessions && cfg.observe && cfg.ae_project ? JSON.parse(assertions) : {},
+                },
+              });
               await refresh();
             })
           }
@@ -650,21 +896,33 @@ function DetailView({
         json(
           data.spec.scenario ?? {
             id: "TRACE-" + id.slice(0, 8),
-            prompt: user?.text ?? "",
+            prompt: data.spec.session
+              ? data.events
+                  .filter((e) => e.kind === "user")
+                  .map((e) => e.text)
+                  .join("\n")
+              : (user?.text ?? ""),
             tool: call?.name ?? "",
             args: {},
-            expected: {},
+            expected: {
+              ...data.summary?.session?.suggested,
+              ...data.spec.sessionProfile?.expected,
+            },
             forbidden: [],
             write: true,
-            category: "",
-            difficulty: "",
+            category: data.spec.session ? "会话任务" : "",
+            difficulty: data.spec.session ? "待分级" : "",
           },
         ),
       );
       pick(data.spec.target ?? space);
       const success = data.events.find((e) => e.kind === "call" && e.ok);
       const output = success?.output as { resourceId?: string } | undefined;
-      if (output?.resourceId) link(output.resourceId);
+      const read = data.events.find((e) => e.kind === "verify" && e.ok)?.output as
+        | { resourceId?: string }
+        | undefined;
+      if (read?.resourceId) link(read.resourceId);
+      else if (output?.resourceId) link(output.resourceId);
     });
   }, [id, load, space, act]);
   if (!info) return <p>正在读取证据…</p>;
@@ -720,8 +978,15 @@ function DetailView({
           </button>
         </div>
       </div>
+      {spec.session && <SessionDetail spec={spec} events={events} g={g} />}
       <div className="lab-hint">
-        {selected?.scenario?.prompt ?? spec.scenario?.prompt ?? "此历史记录尚未标注业务预期"}
+        {selected?.scenario?.prompt ??
+          spec.scenario?.prompt ??
+          (spec.session
+            ? "任务结果依据已确认的业务预期。过程分综合命令检查和已配置的 Skill 预期。"
+            : g?.cli
+              ? "仅核验本次 CLI 调用，未采集完整对话。需要判断业务结果时，请补齐预期和核验证据。"
+              : "此历史记录尚未标注业务预期")}
         {spec.mode === "manual" && spec.scenario && (
           <button
             onClick={() =>
@@ -738,8 +1003,31 @@ function DetailView({
       {message && <p role="status">{message}</p>}
       {g && (
         <>
+          {g.cli && (
+            <section className="panel padded stack">
+              {events.some((e) => e.hasContext === false) && (
+                <small>本次进程缺少宿主标识，只保留命令记录。</small>
+              )}
+              <div className="between">
+                <h3>{g.cli.command}</h3>
+                <b className={"lab-status " + g.cli.verdict}>CLI {labels[g.cli.verdict]}</b>
+              </div>
+              <small>
+                {spec.cohort} · 命令分 {g.cli.process} · {g.duration} ms · 单次调用
+              </small>
+              {g.cli.checks.map((check) => (
+                <div key={check.label} className="row">
+                  <b className={"lab-status " + check.result}>{labels[check.result]}</b>
+                  <b>{check.label}</b>
+                  <span>{check.detail}</span>
+                </div>
+              ))}
+            </section>
+          )}
           <div className="lab-grid">
-            <b>结果 · {labels[g.verdict]}</b>
+            <b>
+              {g.cli ? "业务结果" : "结果"} · {labels[g.verdict]}
+            </b>
             <b>过程 · {g.process ?? "—"}</b>
             <b>调用 · {g.calls} 次</b>
             <b>实际写入 · {g.saves ?? "未知"}</b>
@@ -1201,7 +1489,7 @@ export function Lab({ space, work }: { space: string; work: Workspace }) {
     <div className="lab stack">
       <div className="between">
         <div className="row">
-          {["运行记录", "历史横评", "固定基线", "执行器与接入"].map((title, i) => (
+          {["运行记录", "历史横评", "固定基线", "执行器与接入", "会话评测"].map((title, i) => (
             <button
               key={i}
               className={tab === i ? "primary" : ""}
@@ -1258,37 +1546,48 @@ export function Lab({ space, work }: { space: string; work: Workspace }) {
           )}
           {data.stats.length > 0 && (
             <div className="lab-cards">
-              {[...new Set(data.stats.map((x) => x.mode + "-" + x.environment + "-" + x.host))].map(
-                (k) => {
-                  const group = data.stats.filter(
-                      (x) => x.mode + "-" + x.environment + "-" + x.host === k,
-                    ),
-                    first = group[0];
-                  const n = (name: string) =>
-                    group.filter((x) => x.status === name).reduce((v, x) => v + x.n, 0);
-                  return (
-                    <section className="panel padded" key={k}>
-                      <h3>
-                        {products[first.host]} · {envNames[first.environment]} · {modes[first.mode]}
-                      </h3>
-                      <div className="row">
-                        <CheckCircle2 size={16} color="var(--green)" />
-                        通过 {n("pass")} <CircleAlert size={16} color="#cc5858" />
-                        失败 {n("fail")} <Clock3 size={16} />
-                        待核验 {n("pending")}
-                        {(["queued", "running", "observing", "cancelled"] as const).map(
-                          (state) =>
-                            n(state) > 0 && (
-                              <span key={state}>
-                                {states[state]} {n(state)}
-                              </span>
-                            ),
-                        )}
-                      </div>
-                    </section>
-                  );
-                },
-              )}
+              {[
+                ...new Set(
+                  data.stats.map(
+                    (x) => x.mode + "-" + x.environment + "-" + x.host + "-" + x.channel,
+                  ),
+                ),
+              ].map((k) => {
+                const group = data.stats.filter(
+                    (x) => x.mode + "-" + x.environment + "-" + x.host + "-" + x.channel === k,
+                  ),
+                  first = group[0];
+                const n = (name: string) =>
+                  group.filter((x) => x.status === name).reduce((v, x) => v + x.n, 0);
+                return (
+                  <section className="panel padded" key={k}>
+                    <h3>
+                      {products[first.host]} ·{" "}
+                      {first.channel
+                        ? first.channel === "session"
+                          ? "会话任务"
+                          : first.channel === "probe"
+                            ? "PATH 自检"
+                            : "ae-cli 命令评测"
+                        : envNames[first.environment] + " · " + modes[first.mode]}
+                    </h3>
+                    <div className="row">
+                      <CheckCircle2 size={16} color="var(--green)" />
+                      通过 {n("pass")} <CircleAlert size={16} color="#cc5858" />
+                      失败 {n("fail")} <Clock3 size={16} />
+                      待核验 {n("pending")}
+                      {(["queued", "running", "observing", "cancelled"] as const).map(
+                        (state) =>
+                          n(state) > 0 && (
+                            <span key={state}>
+                              {states[state]} {n(state)}
+                            </span>
+                          ),
+                      )}
+                    </div>
+                  </section>
+                );
+              })}
             </div>
           )}
           <section className="panel">
@@ -1314,7 +1613,13 @@ export function Lab({ space, work }: { space: string; work: Workspace }) {
                   }}
                 >
                   <option value="">全部记录</option>
-                  {Object.entries({ ...modes, ...labels }).map(([k, v]) => (
+                  {Object.entries({
+                    ...modes,
+                    ...labels,
+                    "cli-pass": "CLI 通过",
+                    "cli-fail": "CLI 失败",
+                    "cli-pending": "CLI 待核验",
+                  }).map(([k, v]) => (
                     <option key={k} value={k}>
                       {v}
                     </option>
@@ -1353,7 +1658,13 @@ export function Lab({ space, work }: { space: string; work: Workspace }) {
                         <tr key={r.id}>
                           <td>
                             <button className="link violet" onClick={() => open(r.id)}>
-                              {s.scenario?.id || r.id.slice(0, 10)} · {s.repeat}/{s.k}
+                              {g?.session ? (
+                                <span className="lab-wrap">{g.session.title.slice(0, 28)}</span>
+                              ) : g?.cli ? (
+                                g.cli.command
+                              ) : (
+                                (s.scenario?.id || r.id.slice(0, 10)) + " · " + s.repeat + "/" + s.k
+                              )}
                             </button>
                             <small>{time(r.created)}</small>
                           </td>
@@ -1363,24 +1674,40 @@ export function Lab({ space, work }: { space: string; work: Workspace }) {
                           </td>
                           <td>
                             {envNames[s.environment]}
-                            <small>{modes[s.mode]}</small>
+                            <small>{g?.cli || s.session ? s.cohort : modes[s.mode]}</small>
                           </td>
                           <td>
-                            <b className={"lab-status " + (g?.verdict || "")}>
-                              {r.expired
-                                ? "中断待核对"
-                                : r.state === "cancelled"
-                                  ? "已取消"
-                                  : g
-                                    ? labels[g.verdict]
-                                    : states[r.state]}
-                            </b>
+                            {g?.cli ? (
+                              <>
+                                <b className={"lab-status " + g.cli.verdict}>
+                                  CLI {labels[g.cli.verdict]}
+                                </b>
+                                <small>业务{labels[g.verdict]}</small>
+                              </>
+                            ) : (
+                              <b className={"lab-status " + (g?.verdict || "")}>
+                                {r.expired
+                                  ? "中断待核对"
+                                  : r.state === "cancelled"
+                                    ? "已取消"
+                                    : g
+                                      ? labels[g.verdict]
+                                      : states[r.state]}
+                              </b>
+                            )}
                           </td>
                           <td>
                             {g?.process ?? "—"}
                             {g?.recovered && <small>自主纠错</small>}
                           </td>
-                          <td>{g?.calls ?? "—"}</td>
+                          <td>
+                            {g?.calls ?? "—"}
+                            {g?.cli && (
+                              <small>
+                                退出码 {g.cli.exitCode} · {g.duration} ms
+                              </small>
+                            )}
+                          </td>
                           <td>
                             <div className="row">
                               <button
@@ -1437,6 +1764,15 @@ export function Lab({ space, work }: { space: string; work: Workspace }) {
             </div>
           </section>
         </>
+      )}
+      {tab === 4 && (
+        <SessionList
+          key={space}
+          space={space}
+          request={request}
+          open={open}
+          setup={() => select(3)}
+        />
       )}
       {tab === 1 && <History space={space} act={act} open={open} />}
       {tab === 2 &&

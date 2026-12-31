@@ -144,3 +144,82 @@
     max-width: 100%;
   }
 }
+.lab-path {
+  grid-column: 1 / -1;
+}
+.lab-path-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 24px;
+}
+.lab-path-grid > div {
+  min-width: 0;
+  align-content: start;
+}
+.lab-path-grid pre {
+  font-size: 13px;
+  padding: 12px;
+  background: #f5f6fc;
+  border-radius: 8px;
+}
+.session-controls,
+.session-detail {
+  padding: 16px;
+  background: #f7f8fc;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.session-detail .turn {
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: white;
+}
+.session-detail .turn.user {
+  background: #eeecff;
+}
+.session-detail .turn small,
+.session-row small {
+  margin-top: 4px;
+  margin-bottom: 4px;
+}
+.lab button.session-row {
+  display: grid;
+  width: 100%;
+  min-height: 76px;
+  height: auto;
+  gap: 16px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 20px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 14px 22px;
+  background: white;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  align-items: center;
+  text-align: left;
+}
+.lab button.session-row:hover {
+  background: #f7f8fc;
+}
+.session-list .panel-head input {
+  min-width: 0;
+}
+@media (max-width: 720px) {
+  .lab button.session-row {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 15px;
+  }
+  .lab button.session-row > span:first-child {
+    grid-column: span 2;
+  }
+  .lab button.session-row > svg {
+    display: none;
+  }
+}

@@ -46,7 +46,7 @@ export const waitCase: LabCase = {
 export const labEvent = z
   .object({
     eventId: tiny,
-    kind: z.enum(["user", "reply", "call", "verify", "end", "error", "skill", "mcp"]),
+    kind: z.enum(["user", "reply", "call", "verify", "end", "error", "skill", "mcp", "shell"]),
     at: z.number().finite().nonnegative(),
     name: tiny.optional(),
     invocationId: tiny.optional(),
@@ -86,8 +86,13 @@ export type Specification = Arm & {
   threshold?: number;
   variable?: "agent" | "skill" | "version";
   cohort?: string;
+  session?: string;
+  sessionProfile?: SessionProfile;
 };
+export type SessionProfile = { skill?: string; expected?: Record<string, unknown> };
 export type LabSummary = {
+  session?: import("./lab-session").SessionReport;
+  cli?: import("./ae-cli").CliAssessment;
   verdict: "pass" | "fail" | "pending";
   safety: boolean;
   reasons: string[];

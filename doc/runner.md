@@ -1,5 +1,7 @@
 # EvalKit 本地执行器
 
+使用桌面 WorkBuddy 执行 ae-cli 时，可选择[单次命令采集](./workbuddy-path.md)或[会话评测与画布回查](./workbuddy-sessions.md)。
+
 Runner 在已安装 Agent 或企业工具的测试机上运行，主动从本机 EvalKit 领取任务。Python 3.10 以上，使用标准库，支持 macOS 和 Linux。默认只运行内置工具与固定脚本。无需启动外部模型、安装 Harbor 或使用真实业务账号。
 
 ## 首次验收 WAIT-001

@@ -115,7 +115,7 @@ class Journal:
                 environment=task["environment"],
                 events=[event],
             )
-            message.update({k: task[k] for k in ("target", "skill", "cohort") if k in task})
+            message.update({k: task[k] for k in ("target", "skill", "cohort","session") if k in task})
         else:
             message = dict(type="events", id=tid, lease=task["lease"], events=[event])
         with self.db() as db:

@@ -4,6 +4,9 @@ CREATE TABLE IF NOT EXISTS ek_lab_settings (
  space text PRIMARY KEY REFERENCES ek_spaces ON DELETE CASCADE, observe boolean NOT NULL DEFAULT false,
  hosts text[] NOT NULL DEFAULT '{}', tools text[] NOT NULL DEFAULT '{}'
 );
+ALTER TABLE ek_lab_settings ADD COLUMN IF NOT EXISTS sessions boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS ae_project text NOT NULL DEFAULT '',
+ ADD COLUMN IF NOT EXISTS session_profile jsonb NOT NULL DEFAULT '{}';
 CREATE TABLE IF NOT EXISTS ek_lab_runners (
  space text REFERENCES ek_spaces ON DELETE CASCADE, id text, token_hash text NOT NULL,
  label text NOT NULL, seen timestamptz, capabilities jsonb, PRIMARY KEY(space,id), UNIQUE(space,token_hash)
@@ -19,6 +22,7 @@ CREATE TABLE IF NOT EXISTS ek_lab_tasks (
  PRIMARY KEY(space,id), UNIQUE(space,batch,slot)
 );
 CREATE INDEX IF NOT EXISTS ek_lab_recent ON ek_lab_tasks(space, created DESC, id);
+CREATE INDEX IF NOT EXISTS ek_lab_sessions ON ek_lab_tasks(space,(spec->>'session'),created DESC) WHERE spec ? 'session';
 CREATE INDEX IF NOT EXISTS ek_lab_queue ON ek_lab_tasks(space, state, created);
 CREATE TABLE IF NOT EXISTS ek_lab_events (
  space text REFERENCES ek_spaces ON DELETE CASCADE, task text NOT NULL, seq bigserial,

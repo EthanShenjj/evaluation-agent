@@ -136,10 +136,7 @@ def execute(command, env, limit):
     return code, output, missing
 
 
-def report(binding, scope, spec, command, code, output, missing, start, elapsed):
-    journal, session = binding
-    if spec["tool"] not in approved_tools(journal, scope):
-        return
+def receipt(spec, command, code, output, missing, start, elapsed):
     args = {}
     argv = command[1:]
     if spec.get("recordArgs", True) is not True:
@@ -163,6 +160,20 @@ def report(binding, scope, spec, command, code, output, missing, start, elapsed)
         ok=code == 0,
         missing=missing,
     )
+    private = [value for key, value in os.environ.items() if SECRET.search(key)]
+    for i, item in enumerate(argv):
+        key, sep, value = item.partition("=")
+        if item.startswith("-") and SECRET.search(key):
+            private.extend([value] if sep else argv[i + 1 : i + 2])
+    return call, private
+
+
+def report(binding, scope, spec, command, code, output, missing, start, elapsed):
+    journal, session = binding
+    if spec["tool"] not in approved_tools(journal, scope):
+        return
+    call, private = receipt(spec, command, code, output, missing, start, elapsed)
+    invocation = call["invocationId"]
     events = [call]
     if "sessionEnv" not in scope:
         events.append(
@@ -174,11 +185,6 @@ def report(binding, scope, spec, command, code, output, missing, start, elapsed)
                 complete=False,
             )
         )
-    private = [value for key, value in os.environ.items() if SECRET.search(key)]
-    for i, item in enumerate(argv):
-        key, sep, value = item.partition("=")
-        if item.startswith("-") and SECRET.search(key):
-            private.extend([value] if sep else argv[i + 1 : i + 2])
     capture(journal, scope, dict(observationId=session, events=events), private=private)
     journal.flush(max_batches=2)
 
@@ -212,6 +218,10 @@ def run(argv):
     except Exception:
         # CLI consumers rely on clean stdout/stderr. A failed upload remains in the scoped outbox.
         pass
+    return exit_status(code)
+
+
+def exit_status(code):
     if code < 0:
         if -code not in (signal.SIGKILL, signal.SIGSTOP):
             signal.signal(-code, signal.SIG_DFL)
