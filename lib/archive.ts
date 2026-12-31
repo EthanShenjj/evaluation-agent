@@ -3,6 +3,7 @@ import { buffer } from "node:stream/consumers";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import type { PoolClient } from "pg";
+import { archiveLab, countDueLab } from "./lab-archive";
 import { bucket, storage, digest, decode, readArchive, transaction, type Part } from "./storage";
 import {
   defaults,
@@ -49,6 +50,45 @@ function candidates(space: string, p: Policy, now: number) {
   };
 }
 
+// The receiving clock is authoritative here. Importing a historical trace
+// must not move it to cold storage before all of its spans have arrived.
+function inboxCandidates(space: string, p: Policy, now: number) {
+  return {
+    filter: `archive_key IS NULL AND $2::boolean AND updated <=
+      CASE WHEN (summary->>'failed')::boolean THEN $3::timestamptz ELSE $4::timestamptz END`,
+    params: [space, p.inbox, new Date(now - p.failure * dayMs), new Date(now - p.success * dayMs)],
+  };
+}
+
+async function sourceUsage(space: string, policy: Policy, now: number) {
+  const { db } = storage();
+  const { filter, params } = inboxCandidates(space, policy, now);
+  const { rows: [inbox] } = await db.query<Usage["inbox"]>(
+    `SELECT count(*)::int AS total, count(archive_key)::int AS archived,
+      count(*) FILTER (WHERE ${filter})::int AS due,
+      coalesce(sum(pg_column_size(t)),0)::float8 AS database,
+      coalesce(sum(archive_bytes),0)::float8 AS cold FROM ek_traces t WHERE space=$1`,
+    params,
+  );
+  const { rows: [lab] } = await db.query<Usage["lab"]>(
+    `SELECT count(*)::int AS total, count(*) FILTER (WHERE archived)::int AS archived,
+      coalesce(sum(bytes) FILTER (WHERE NOT archived),0)::float8 AS hot,
+      coalesce(sum(bytes) FILTER (WHERE archived),0)::float8 AS cold,
+      (coalesce(sum(pg_column_size(e)),0)
+        + (SELECT coalesce(sum(pg_column_size(x)),0) FROM ek_lab_tasks x WHERE space=$1)
+        + (SELECT coalesce(sum(pg_column_size(x)),0) FROM ek_lab_scores x WHERE space=$1)
+        + (SELECT coalesce(sum(pg_column_size(x)),0) FROM ek_lab_settings x WHERE space=$1)
+        + (SELECT coalesce(sum(pg_column_size(x)),0) FROM ek_lab_runners x WHERE space=$1)
+        + (SELECT coalesce(sum(pg_column_size(x)),0) FROM ek_lab_baselines x WHERE space=$1)
+        + (SELECT coalesce(sum(pg_column_size(x)),0) FROM ek_lab_cases x WHERE space=$1)
+      )::float8 AS database
+    FROM ek_lab_events e WHERE space=$1`,
+    [space],
+  );
+  lab.due = await countDueLab(space, policy.success, policy.failure, now);
+  return { inbox, lab };
+}
+
 export async function usage(space: string, now = Date.now()): Promise<Usage> {
   const { db } = storage();
   const policy = await getPolicy(space);
@@ -73,6 +113,12 @@ export async function usage(space: string, now = Date.now()): Promise<Usage> {
  (SELECT coalesce(sum(archive_bytes),0)::float8 FROM ek_runs WHERE space=$1) AS cold,
  (coalesce(sum(pg_column_size(t)),0)
  + (SELECT coalesce(sum(pg_column_size(r)),0) FROM ek_runs r WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(x)),0) FROM ek_spaces x WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(x)),0) FROM ek_projects x WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(x)),0) FROM ek_archive_jobs x WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(x)),0) FROM ek_retired x WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(x)),0) FROM ek_judge_policies x WHERE space=$1)
+ + (SELECT coalesce(sum(pg_column_size(x)),0) FROM ek_judge_audit x WHERE space=$1)
  + (SELECT coalesce(sum(pg_column_size(j)),0) FROM ek_jobs j WHERE space=$1)
  + (SELECT coalesce(sum(pg_column_size(p)),0) FROM ek_schedules p WHERE space=$1)
  + (SELECT coalesce(sum(pg_column_size(n)),0) FROM ek_notices n WHERE space=$1)
@@ -94,8 +140,14 @@ export async function usage(space: string, now = Date.now()): Promise<Usage> {
     [space],
   );
   const disk = await statfs(process.cwd());
+  const { inbox, lab } = await sourceUsage(space, policy, now);
   return {
     ...sizes,
+    database: sizes.database + inbox.database + lab.database,
+    hot: sizes.hot + lab.hot,
+    cold: sizes.cold + inbox.cold + lab.cold,
+    inbox,
+    lab,
     policy,
     due,
     top,
@@ -113,6 +165,43 @@ async function upload(prefix: string, data: Buffer) {
   if (digest(await buffer(await s3.getObject(bucket, key))) !== digest(data))
     throw Error("对象回读失败");
   return key;
+}
+
+async function archiveInbox(space: string, policy: Policy, now: number, history: History) {
+  if (!policy.inbox) return;
+  const { filter, params } = inboxCandidates(space, policy, now);
+  let cursor = "";
+  for (;;) {
+    const { rows } = await storage().db.query<{ id: string }>(
+      `SELECT id FROM ek_traces WHERE space=$1 AND ${filter} AND id>$5 ORDER BY id LIMIT 200`,
+      [...params, cursor],
+    );
+    if (!rows.length) return;
+    for (const { id } of rows) {
+      cursor = id;
+      try {
+        const moved = await transaction(async (db) => {
+          // Recheck under lock: ingestion may have appended a late span since preview.
+          const { rows: [row] } = await db.query(
+            `SELECT spans FROM ek_traces WHERE space=$1 AND ${filter} AND id=$5 FOR UPDATE`,
+            [...params, id],
+          );
+          if (!row) return false;
+          const payload = await zip(JSON.stringify(row.spans), { level: 9 });
+          const key = await upload(space + "/inbox/" + id, payload);
+          await db.query(
+            "UPDATE ek_traces SET spans='[]',archive_key=$3,archive_bytes=$4 WHERE space=$1 AND id=$2",
+            [space, id, key, payload.length],
+          );
+          return true;
+        });
+        if (moved) history.inbox = (history.inbox ?? 0) + 1;
+      } catch {
+        history.failed++;
+        console.error("独立 Trace 归档失败", id);
+      }
+    }
+  }
 }
 
 async function compactRun(db: PoolClient, space: string, id: string, p: Policy, now: number) {
@@ -145,7 +234,7 @@ async function compactRun(db: PoolClient, space: string, id: string, p: Policy, 
     if (mask) {
       const dest = (archived[row.idx] ??= {});
       if (mask & TRACE) {
-        for (const key of ["trace", "outcome", "checks", "details"] as const) {
+        for (const key of ["trace", "spans", "outcome", "checks", "details"] as const) {
           if (key in payload) Object.assign(dest, { [key]: payload[key] });
           delete payload[key];
         }
@@ -231,7 +320,7 @@ export async function archive(space: string, manual = false, now = Date.now()) {
     }
     const policy = await getPolicy(space);
     if (!manual && !policy.enabled) return;
-    const history: History = { time: now, manual, runs: 0, failed: 0, ...empty() };
+    const history: History = { time: now, manual, runs: 0, failed: 0, inbox: 0, lab: 0, ...empty() };
     const { sql, args } = candidates(space, policy, now);
     const { rows } = await lock.query(`SELECT DISTINCT run_id FROM (${sql}) x WHERE mask<>0`, args);
     for (const { run_id } of rows) {
@@ -245,6 +334,13 @@ export async function archive(space: string, manual = false, now = Date.now()) {
         history.failed++;
         console.error("实验归档失败", run_id, (e as Error).message);
       }
+    }
+    await archiveInbox(space, policy, now, history);
+    try {
+      history.lab = await archiveLab(space, policy.success, policy.failure, now);
+    } catch {
+      history.failed++;
+      console.error("实验室证据归档失败", space);
     }
     try {
       await collect(space);

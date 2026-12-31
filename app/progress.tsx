@@ -1,3 +1,4 @@
+import { versionLabel } from "../lib/tracing";
 import { useState } from "react";
 import type { ReportIndex, Workspace } from "../lib/engine";
 import { canRetry } from "../lib/experiments";
@@ -31,7 +32,8 @@ export function Retry({
     >
       <div className="stack">
         <strong>
-          {run.agent.name} · {run.agent.version}　{run.dataset.name} v{run.dataset.version ?? 1}
+          {run.agent.name} · {versionLabel(run.agent)}　{run.dataset.name} v
+          {run.dataset.version ?? 1}
         </strong>
         <p>
           仅重试 {count} 次{run.mode === "import" ? "异常评审" : "失败执行"}，沿用其余{" "}

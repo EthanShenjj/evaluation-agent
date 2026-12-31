@@ -1,3 +1,4 @@
+import { versionLabel } from "../lib/tracing";
 import { useState } from "react";
 import { ArrowLeft, FileSpreadsheet, RotateCcw } from "lucide-react";
 import type { ReportIndex } from "../lib/engine";
@@ -69,7 +70,7 @@ export function Comparison({
     (r) => filter === "all" || (filter === "down" ? r.regressed : r.improved),
   );
   const rate = (r: ReportIndex) => r.stats.passed / r.stats.total;
-  const label = (r: ReportIndex) => r.agent.name + " · " + r.agent.version;
+  const label = (r: ReportIndex) => r.agent.name + " · " + versionLabel(r.agent);
   return (
     <>
       <div className="between">

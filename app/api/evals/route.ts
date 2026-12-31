@@ -1,3 +1,4 @@
+import { local } from "../../../lib/local-request";
 import { z } from "zod";
 import { scheduleFeed, scheduleCommand } from "../../../lib/schedules";
 import { historyPage } from "../../../lib/plan-history";
@@ -28,15 +29,6 @@ async function respond(fn: () => unknown) {
     const { error, status } = failure(e);
     return Response.json({ error }, { status });
   }
-}
-function local(req: Request) {
-  const host = req.headers.get("host") ?? "";
-  const origin = req.headers.get("origin");
-  return (
-    /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host) &&
-    (!origin || origin === "http://" + host || origin === "https://" + host) &&
-    !["cross-site", "same-site"].includes(req.headers.get("sec-fetch-site") ?? "")
-  );
 }
 const forbidden = () => Response.json({ error: "仅接受本机同源请求" }, { status: 403 });
 export function GET(req: Request) {

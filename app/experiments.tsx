@@ -1,3 +1,4 @@
+import { versionLabel } from "../lib/tracing";
 import { useState } from "react";
 import { GitCompareArrows } from "lucide-react";
 import type { Summary } from "../lib/engine";
@@ -47,13 +48,13 @@ export function Experiments({
       </div>
       {base && (
         <p className="selection-note">
-          基线为 {base.agent.name} · {base.agent.version}
+          基线为 {base.agent.name} · {versionLabel(base.agent)}
           。可选相同评测集版本、执行方式、评分标准和重复次数的实验，最多 {versionLimit} 份。
         </p>
       )}
       <RunTable
         runs={runs.filter((r) =>
-          [r.name, r.agent.name, r.agent.version, r.dataset.name]
+          [r.name, r.agent.name, versionLabel(r.agent), r.agent.environment, r.dataset.name]
             .join(" ")
             .toLowerCase()
             .includes(query.trim().toLowerCase()),

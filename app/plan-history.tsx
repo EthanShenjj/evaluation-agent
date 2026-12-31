@@ -21,6 +21,7 @@ import {
   type Metric,
   type Point,
 } from "../lib/regression";
+import { conditionKey } from "../lib/experiments";
 import type { Plan } from "../lib/planning";
 import type { Summary } from "../lib/engine";
 import { states } from "./queue";
@@ -53,10 +54,7 @@ function Trend({ rows, fixed }: { rows: HistoryRow[]; fixed?: Summary }) {
     ...new Map(rounds.flatMap((r) => r.results.map((v) => [v.agentId, v.agent] as const))),
   ];
   const m = metrics[metric];
-  const reference =
-    fixed && JSON.stringify([fixed.dataset.id, fixed.k, fixed.mode, fixed.rubric?.id]) === condition
-      ? point(fixed)[metric]
-      : null;
+  const reference = fixed && conditionKey(fixed) === condition ? point(fixed)[metric] : null;
   const series = rounds.map((row) => ({
     id: row.id,
     stamp: runTime(row.time),
@@ -219,7 +217,7 @@ export function PlanHistory({
   const fixed =
     baseline?.kind === "report" ? runs.find((r) => r.id === baseline.reportId) : undefined;
   const config = plan.request.data;
-  const compatible = JSON.stringify([config.datasetId, config.k, config.mode, config.rubricId]);
+  const compatible = conditionKey(plan);
   async function change(r?: Point) {
     try {
       if (!r) return await edit(plan);
@@ -380,6 +378,7 @@ export function PlanHistory({
                                       <small>当前固定基线</small>
                                     ) : (
                                       row.state === "completed" &&
+                                      compatible &&
                                       row.condition === compatible &&
                                       !(source && isFixed) && (
                                         <button className="link" onClick={() => change(r)}>

@@ -93,6 +93,9 @@ test("批次预检、流式进度、用例对比、失败重试、Excel 和中�
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(await reportExcel([base, other, after]));
   assert.equal(book.getWorksheet("版本对比")?.getCell("G3").value, -0.5);
+  assert.equal(book.getWorksheet("版本对比")?.getCell("D3").value, "b");
+  assert.equal(book.getWorksheet("版本对比")?.getCell("AE3").value, "test");
+  assert.equal(book.getWorksheet("执行明细")?.getCell("U7").value, "test");
   assert.equal(book.getWorksheet("用例对比")?.getCell("B2").value, "=1+1");
   assert.equal(book.getWorksheet("执行明细")?.rowCount, 7);
   assert.equal(book.getWorksheet("执行明细")?.getCell("T7").value, "是");

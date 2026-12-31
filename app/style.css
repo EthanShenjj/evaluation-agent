@@ -2365,3 +2365,118 @@ form .thresholds label:not(.file) {
     min-width: 0;
   }
 }
+
+.tree,
+.tree h3,
+.trace-note {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.span-list {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: auto;
+  max-height: 335px;
+}
+.span-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 12px;
+  min-width: 355px;
+}
+.span-line + div {
+  border-top: 1px solid var(--line);
+}
+.span-line[data-active="true"] {
+  background: #f1efff;
+  box-shadow: inset 3px 0 var(--purple);
+}
+.span-line > svg {
+  margin: 0 4px;
+  color: var(--muted);
+}
+.span-line .span-node {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 44px minmax(60px, 1fr) minmax(55px, 30%) 82px;
+  gap: 8px;
+  text-align: left;
+  font-size: 13px;
+}
+.span-node b,
+.trace-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.span-node small {
+  text-align: right;
+}
+.span-track {
+  height: 6px;
+  background: #e6e7f1;
+  position: relative;
+  border-radius: 6px;
+}
+.span-track i {
+  position: absolute;
+  height: 100%;
+  min-width: 3px;
+  background: var(--purple);
+  border-radius: 6px;
+}
+.span-track .failed {
+  background: #dc495e;
+}
+.span-io {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.span-io pre {
+  max-height: 240px;
+  margin-top: 8px;
+}
+.trace-label {
+  display: block;
+  max-width: 260px;
+  text-align: left;
+}
+.trace-label + small {
+  display: block;
+  font-size: 11px;
+}
+@media (max-width: 600px) {
+  .span-io {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.collect-list {
+  max-height: 270px;
+  overflow: auto;
+}
+.auto-fail,
+form label.auto-fail:not(.file) {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 8px;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.auto-fail input {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  flex: none;
+  accent-color: var(--purple);
+}
+.ds-list .type-filter {
+  padding: 0 12px 12px;
+}
+.type-filter select {
+  width: 100%;
+}

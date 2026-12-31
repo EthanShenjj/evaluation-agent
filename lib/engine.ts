@@ -1,3 +1,4 @@
+import { executionSpans, traceId, environmentSchema } from "./tracing";
 import { z } from "zod";
 
 const text = z.string().trim().min(1).max(100);
@@ -59,6 +60,17 @@ export const caseSchema = z
   .object({
     id,
     input: z.string().trim().min(1).max(4000),
+    origin: z
+      .object({
+        traceId: traceId.optional(),
+        spanId: z
+          .string()
+          .regex(/^[0-9a-f]{16}$/)
+          .optional(),
+        runId: id.optional(),
+      })
+      .strict()
+      .optional(),
     expected: fields,
     operators: z
       .record(text, z.enum(["eq", "neq", "contains", "gt", "gte", "lt", "lte"]))
@@ -87,13 +99,21 @@ export const caseSchema = z
         ctx.addIssue({ code: "custom", message: "同一工具不能重复配置" });
   })
   .refine((c) => !c.required.some((t) => c.forbidden.includes(t)), "同一工具不能既必需又禁用");
+export const datasetLabels = {
+  benchmark: "基准集",
+  mistakes: "错题集",
+  regression: "回归集",
+} as const;
 export const datasetSchema = z
   .object({
     name: text,
+    category: z.enum(["benchmark", "mistakes", "regression"]).optional(),
+    autoFailures: z.boolean().optional(),
     cases: z.array(caseSchema).max(100, "每组最多 100 条用例"),
   })
   .refine((d) => new Set(d.cases.map((c) => c.id)).size === d.cases.length, "用例 ID 重复");
 export const agentSchema = z.object({
+  environment: environmentSchema.optional(),
   name: text,
   version: text,
   model: text,
@@ -105,6 +125,7 @@ export const recordSchema = z
     caseId: id,
     attempt: z.int().min(1).max(5),
     outcome: fields,
+    spans: executionSpans.optional(),
     trace: z
       .array(
         z
@@ -125,6 +146,16 @@ export const recordSchema = z
     error: z.string().max(1000).optional(),
   })
   .strict();
+// Accept spans alone without relaxing validation of legacy flat records.
+export function withToolList(raw: unknown) {
+  return raw &&
+    typeof raw === "object" &&
+    "spans" in raw &&
+    Array.isArray(raw.spans) &&
+    !("trace" in raw)
+    ? { ...raw, trace: [] }
+    : raw;
+}
 export const runSchema = z.object({
   name: text,
   agentId: id,
@@ -132,7 +163,7 @@ export const runSchema = z.object({
   k: z.int().min(1).max(5),
   mode: z.enum(["demo", "import", "live"]),
   rubricId: id.optional(),
-  records: z.array(recordSchema).max(500).optional(),
+  records: z.array(z.preprocess(withToolList, recordSchema)).max(500).optional(),
 });
 export const connectionSchema = z
   .object({
@@ -190,7 +221,11 @@ export type JudgeResult = {
   details: { name: string; score: number; reason: string }[];
 };
 export type Case = z.infer<typeof caseSchema>;
-export type Dataset = z.infer<typeof datasetSchema> & { id: string; version?: number };
+export type Dataset = z.infer<typeof datasetSchema> & {
+  id: string;
+  version?: number;
+  autoSourceId?: string;
+};
 export function needsJudge(c: Case) {
   return !Object.keys(c.expected).length || c.judgeThreshold !== undefined;
 }
@@ -215,6 +250,35 @@ export type Check = {
   reason: Reason;
 };
 export function grade(c: Case, r: Execution) {
+  // Preserve legacy tool evidence and include additional calls from nested spans.
+  // Matching by name and result count keeps retries idempotent.
+  if (r.spans) {
+    const remaining = [...r.trace];
+    const trace = [...r.trace];
+    for (const s of r.spans) {
+      if (s.kind !== "tool") continue;
+      const ok = s.status !== "error" && !s.error;
+      const match = remaining.findIndex((call) => call.tool === s.name && call.ok === ok);
+      if (match >= 0) {
+        remaining.splice(match, 1);
+        continue;
+      }
+      trace.push({
+        tool: s.name,
+        args: JSON.stringify(s.input ?? "").slice(0, 2000),
+        result: JSON.stringify(s.output ?? "").slice(0, 2000),
+        ok,
+      });
+    }
+    const failure = r.spans.find(
+      (s) => !s.parentSpanId && s.kind === "agent" && (s.status === "error" || s.error),
+    );
+    r = {
+      ...r,
+      trace,
+      ...(failure && !r.error ? { error: (failure.error || failure.name).slice(0, 1000) } : {}),
+    };
+  }
   const checks: Check[] = [];
   function add(
     label: string,
@@ -250,7 +314,15 @@ export function grade(c: Case, r: Execution) {
       r.trace.some((t) => t.tool === tool && t.ok),
       "工具调用",
     );
-  for (const t of r.trace) if (!t.ok) add("调用 " + t.tool, true, false, "工具调用");
+  // Keep individual errors as process evidence if a later call succeeds in this trial.
+  // Older flat traces do not prove who initiated the recovery.
+  const completed = new Set<string>();
+  const unresolved = new Set<string>();
+  for (const t of [...r.trace].reverse()) {
+    if (t.ok) completed.add(t.tool);
+    else if (!completed.has(t.tool)) unresolved.add(t.tool);
+  }
+  for (const tool of unresolved) add("调用 " + tool, true, false, "工具调用");
   for (const [key, value] of Object.entries(c.expected)) {
     if (["status", "send_count"].includes(key)) continue;
     add(
@@ -354,12 +426,12 @@ export type Run = {
   batch?: { id: string; index: number; size: number };
   retry?: { of: string; indices: number[] };
   source?: Pick<Connection, "id" | "name" | "model" | "protocol">;
-  rubric?: Rubric & { model: string };
+  rubric?: Rubric & { model: string; judgeRevision?: number };
   trials: Trial[];
   stats: Stats;
 };
 export type Summary = Omit<Run, "trials" | "dataset" | "agent"> & {
-  dataset: Pick<Dataset, "id" | "name" | "version">;
+  dataset: Pick<Dataset, "id" | "name" | "version" | "category">;
   agent: Omit<Agent, "prompt">;
 };
 export type Workspace = {
@@ -375,16 +447,23 @@ export function compact({ trials, dataset, agent, ...rest }: Run): Summary {
     dataset: {
       id: dataset.id,
       name: dataset.name,
+      ...(dataset.category ? { category: dataset.category } : {}),
       ...(dataset.version ? { version: dataset.version } : {}),
     },
-    agent: { id: agent.id, name: agent.name, version: agent.version, model: agent.model },
+    agent: {
+      id: agent.id,
+      name: agent.name,
+      version: agent.version,
+      model: agent.model,
+      ...(agent.environment ? { environment: agent.environment } : {}),
+    },
   };
 }
 
 // The report table needs tool names for filtering, not arguments, results or judge reasoning.
 export type TrialRow = Omit<
   Trial,
-  "checks" | "trace" | "outcome" | "judge" | "media" | "debugLog"
+  "checks" | "trace" | "spans" | "outcome" | "judge" | "media" | "debugLog"
 > & {
   pinned?: boolean;
   archived?: boolean;

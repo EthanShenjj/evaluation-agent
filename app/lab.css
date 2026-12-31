@@ -1,0 +1,146 @@
+.lab {
+  min-width: 0;
+}
+.lab fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+}
+.lab :is(.row, .between, .panel-head) {
+  flex-wrap: wrap;
+}
+.lab .panel-head {
+  gap: 14px;
+}
+.lab .lab-grid,
+.lab-settings,
+.lab-cards,
+.lab-arm {
+  display: grid;
+  gap: 14px;
+  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+}
+.lab-settings {
+  grid-template-columns: repeat(auto-fit, minmax(min(390px, 100%), 1fr));
+}
+.lab-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+}
+.lab-cards h3 {
+  margin-bottom: 14px;
+}
+.lab-arm {
+  grid-template-columns: minmax(120px, 1.25fr) 1fr 1fr 1fr 32px;
+  align-items: end;
+  background: #f7f8fc;
+  padding: 12px;
+  border-radius: 10px;
+}
+.lab-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.lab-field span,
+.lab p,
+.lab small {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.lab small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.lab textarea,
+.lab-field :is(select, input) {
+  width: 100%;
+  max-width: 100%;
+}
+.lab details {
+  background: white;
+  border: 1px solid var(--line);
+  padding: 13px;
+  border-radius: 10px;
+}
+.lab details[open] > * + * {
+  margin-top: 12px;
+}
+.lab details summary {
+  font-weight: 500;
+}
+.lab .lab-event {
+  margin-top: 6px;
+}
+.lab .lab-event summary {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.lab .lab-event b {
+  color: var(--ink);
+}
+.lab pre,
+.lab code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
+}
+.lab textarea {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 13px;
+  resize: vertical;
+}
+.lab .lab-hint {
+  background: #f1f0ff;
+  color: #4d419f;
+  padding: 16px 18px;
+  border: 1px solid #ded9ff;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.lab .lab-hint p {
+  margin: 4px 0 0;
+}
+.lab .lab-status {
+  font-size: 12px;
+  font-weight: 500;
+  background: #f1f2f6;
+  padding: 4px 8px;
+  border-radius: 7px;
+}
+.lab .pass {
+  background: #e3f8f0;
+  color: #08735b;
+}
+.lab .fail {
+  background: #fff0ed;
+  color: #a83932;
+}
+.lab .pending {
+  background: #fff5de;
+  color: #895409;
+}
+.lab .lab-wrap {
+  max-width: 340px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.lab input[type="checkbox"] {
+  min-height: 0;
+  vertical-align: middle;
+}
+@media (max-width: 720px) {
+  .lab-arm {
+    grid-template-columns: 1fr 1fr;
+  }
+  .lab .between {
+    gap: 10px;
+  }
+  .lab .panel-head input {
+    max-width: 100%;
+  }
+}

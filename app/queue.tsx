@@ -1,3 +1,4 @@
+import { versionLabel } from "../lib/tracing";
 import { useEffect, useState } from "react";
 import { Pause, Play, Square, ListTodo, ArrowUpRight } from "lucide-react";
 import { finished, type Job, type JobAction, type JobState } from "../lib/experiments";
@@ -147,7 +148,7 @@ function Task({
               return (
                 <div className="task-version" key={i}>
                   <span>
-                    {v.name} · {v.version}
+                    {v.name} · {versionLabel(v)}
                   </span>
                   <span className="task-bar">
                     <i style={{ width: (100 * v.done) / job.each + "%" }} />

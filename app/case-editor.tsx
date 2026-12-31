@@ -11,7 +11,13 @@ import {
 import { buildCase, fieldsOf, type FieldRow } from "../lib/case-fields";
 import { Modal } from "./shared";
 
-type Props = { cases: Case[]; item?: Case; close: () => void; save: (cases: Case[]) => Promise<void> };
+type Props = {
+  initialInput?: string;
+  cases: Case[];
+  item?: Case;
+  close: () => void;
+  save: (cases: Case[]) => Promise<void>;
+};
 function ToolList({
   title,
   tools,
@@ -63,7 +69,7 @@ function nextId(cases: Case[]) {
   while (cases.some((c) => c.id === "CASE-" + String(n).padStart(3, "0"))) n++;
   return "CASE-" + String(n).padStart(3, "0");
 }
-export function CaseEditor({ cases, item, close, save }: Props) {
+export function CaseEditor({ initialInput, cases, item, close, save }: Props) {
   const [fields, setFields] = useState<FieldRow[]>(() => (item ? fieldsOf(item) : []));
   const [required, setRequired] = useState(item?.required ?? []),
     [forbidden, setForbidden] = useState(item?.forbidden ?? []);
@@ -99,6 +105,7 @@ export function CaseEditor({ cases, item, close, save }: Props) {
       );
       if (cases.some((c) => c !== item && c.id === entry.id))
         throw Error("该用例 ID 已存在，请使用其他 ID");
+      if (item?.origin) entry.origin = item.origin;
       await save(item ? cases.map((c) => (c === item ? entry : c)) : [...cases, entry]);
       close();
     } catch (e) {
@@ -120,13 +127,21 @@ export function CaseEditor({ cases, item, close, save }: Props) {
           用例 ID
           <input name="caseId" required maxLength={100} defaultValue={item?.id ?? nextId(cases)} />
         </label>
+        {item?.origin && (
+          <small className="trace-note">
+            来源　
+            {item.origin.traceId
+              ? item.origin.traceId + " / " + item.origin.spanId
+              : "报告 " + item.origin.runId}
+          </small>
+        )}
         <label>
           用户输入
           <textarea
             name="input"
             required
             maxLength={4000}
-            defaultValue={item?.input}
+            defaultValue={item?.input ?? initialInput}
             rows={3}
             placeholder="输入交给 Agent 的任务描述"
           />
@@ -136,7 +151,9 @@ export function CaseEditor({ cases, item, close, save }: Props) {
             <h3>预期结果与评分规则</h3>
             <button
               type="button"
-              onClick={() => setFields([...fields, { key: "", type: "string", op: "eq", value: "" }])}
+              onClick={() =>
+                setFields([...fields, { key: "", type: "string", op: "eq", value: "" }])
+              }
             >
               <Plus size={15} />
               添加字段
@@ -176,7 +193,10 @@ export function CaseEditor({ cases, item, close, save }: Props) {
               </label>
               <label>
                 比较方式
-                <select value={f.op} onChange={(e) => change(i, { op: e.target.value as Operator })}>
+                <select
+                  value={f.op}
+                  onChange={(e) => change(i, { op: e.target.value as Operator })}
+                >
                   {allowedOps(f.key, f.type).map((op) => (
                     <option value={op} key={op}>
                       {comparisons[op]}

@@ -8,11 +8,11 @@ import { evaluationSchema, prepare } from "./evaluation";
 
 import { getSecret, setSecret } from "./vault";
 import { probe, type Client } from "./providers";
+import { openProject } from "./projects";
+export { openProject };
 import {
   addAsset,
   reviseDataset,
-  initialize,
-  project,
   readRun,
   readTrial,
   storage,
@@ -25,7 +25,6 @@ const apiKey = z
   .trim()
   .max(4096)
   .regex(/^[!-~]*$/, "Key 只能包含可打印的 ASCII 字符");
-const spaceSchema = z.enum(["demo", "local"]);
 const key = z.string().regex(/^[\w-]+$/);
 const action = z.discriminatedUnion("type", [
   z.object({ type: z.literal("policy"), data: policySchema }),
@@ -47,12 +46,6 @@ const action = z.discriminatedUnion("type", [
     note: z.string().trim().min(1).max(1000),
   }),
 ]);
-export async function openProject(space: unknown) {
-  const p = project(spaceSchema.parse(space));
-  const { rowCount } = await storage().db.query("SELECT 1 FROM ek_spaces WHERE space=$1", [p.id]);
-  if (!rowCount) await initialize(p);
-  return p;
-}
 export async function load(
   space: unknown,
   id?: string | null,
@@ -192,8 +185,15 @@ export async function mutate(
     if (state.rubrics.some((r) => r.name === a.data.name)) throw Error("请为评分标准使用新名称");
     await addAsset(storage().db, projectId, "rubrics", { ...a.data, id });
   } else if (a.type === "agent") {
-    if (state.agents.some((x) => x.name === a.data.name && x.version === a.data.version))
-      throw Error("该 Agent 版本已存在");
+    if (
+      state.agents.some(
+        (x) =>
+          x.name === a.data.name &&
+          x.version === a.data.version &&
+          (x.environment ?? "test") === (a.data.environment ?? "test"),
+      )
+    )
+      throw Error("该环境下已存在同名 Agent 版本");
     if (a.data.connectionId) a.data.model = connection(a.data.connectionId).model;
     await addAsset(storage().db, projectId, "agents", { id, ...a.data });
   } else if (a.type === "reviseDataset") {

@@ -1,6 +1,7 @@
 import { queueSQL } from "./queue-schema";
+import { labSQL } from "./lab-schema";
 import { TRACE, SCORE, MEDIA, LOG } from "./retention";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -25,7 +26,9 @@ export const digest = (data: Buffer | string) => createHash("sha256").update(dat
 export const bucket = "evalkit-traces";
 const host = "127.0.0.1";
 function connect() {
-  const file = join(/* turbopackIgnore: true */ process.cwd(), ".evalkit", "config.json");
+  const file = process.env.EVALKIT_TEST_STORAGE
+    ? join(/* turbopackIgnore: true */ process.env.EVALKIT_TEST_STORAGE, "config.json")
+    : join(/* turbopackIgnore: true */ process.cwd(), ".evalkit", "config.json");
   if (!existsSync(file)) throw Error("请先运行 npm run storage:up 启动本地存储");
   const c = JSON.parse(readFileSync(file, "utf8"));
   const db = new Pool({
@@ -53,7 +56,9 @@ let clients: ReturnType<typeof connect> | undefined;
 export function storage() {
   return (clients ??= connect());
 }
-export function project(space: "local" | "demo") {
+export const projectKey = /^(?:local|demo|p-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
+export function project(space: string) {
+  if (!projectKey.test(space)) throw Error("项目无效");
   const root = resolve(/* turbopackIgnore: true */ process.env.EVAL_DATA_DIR || ".data");
   const id = root === resolve(".data") ? space : digest(root) + "-" + space;
   return { id, dir: join(root, space), space };
@@ -81,12 +86,28 @@ export async function install() {
     CREATE TABLE IF NOT EXISTS ek_spaces (
       space text PRIMARY KEY, migrated_hash text, initialized_at timestamptz DEFAULT now()
     );
+    CREATE TABLE IF NOT EXISTS ek_projects (
+      space text PRIMARY KEY REFERENCES ek_spaces ON DELETE CASCADE,
+      namespace text NOT NULL, name text NOT NULL, seq bigserial
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS ek_project_names ON ek_projects(namespace,lower(name));
+    CREATE TABLE IF NOT EXISTS ek_traces (
+      space text REFERENCES ek_spaces ON DELETE CASCADE, id text NOT NULL, updated timestamptz NOT NULL DEFAULT now(),
+      summary json NOT NULL, spans json NOT NULL, PRIMARY KEY(space,id)
+    );
+    CREATE INDEX IF NOT EXISTS ek_traces_recent ON ek_traces(space,updated DESC,id DESC);
+    ALTER TABLE ek_traces ADD COLUMN IF NOT EXISTS archive_key text,
+      ADD COLUMN IF NOT EXISTS archive_bytes bigint NOT NULL DEFAULT 0;
+    CREATE INDEX IF NOT EXISTS ek_traces_active ON ek_traces(space,updated,id)
+      WHERE archive_key IS NULL;
     CREATE TABLE IF NOT EXISTS ek_assets (
       space text REFERENCES ek_spaces, kind text NOT NULL, id text NOT NULL,
       seq bigserial, value json NOT NULL, PRIMARY KEY(space,kind,id)
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS ek_asset_names ON ek_assets
-      (space,kind,(value->>'name'),(coalesce(value->>'version','')));
+    CREATE UNIQUE INDEX IF NOT EXISTS ek_asset_environment_names ON ek_assets
+      (space,kind,(value->>'name'),(coalesce(value->>'version','')),
+       (CASE WHEN kind='agents' THEN coalesce(value->>'environment','test') ELSE '' END));
+    DROP INDEX IF EXISTS ek_asset_names;
     CREATE TABLE IF NOT EXISTS ek_runs (
       space text REFERENCES ek_spaces, id text NOT NULL, seq bigserial,
       summary json NOT NULL, object_key text NOT NULL, PRIMARY KEY(space,id)
@@ -97,7 +118,8 @@ export async function install() {
       pos int NOT NULL, bytes int NOT NULL, sha text NOT NULL,
       PRIMARY KEY(space,run_id,idx), FOREIGN KEY(space,run_id) REFERENCES ek_runs
     );
-    ALTER TABLE ek_spaces ADD COLUMN IF NOT EXISTS policy json;
+    ALTER TABLE ek_spaces ADD COLUMN IF NOT EXISTS policy json,
+      ADD COLUMN IF NOT EXISTS redaction_salt uuid NOT NULL DEFAULT gen_random_uuid();
     ALTER TABLE ek_runs ADD COLUMN IF NOT EXISTS archive_key text,
       ADD COLUMN IF NOT EXISTS archive_bytes bigint NOT NULL DEFAULT 0;
     ALTER TABLE ek_trials ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false,
@@ -112,6 +134,9 @@ export async function install() {
     CREATE INDEX IF NOT EXISTS ek_trial_case ON ek_trials(space,(result->>'caseId'));
     ${queueSQL}
   `);
+  await db.query(labSQL);
+  const { judgeSQL } = await import("./judge-policy");
+  await db.query(judgeSQL);
 }
 type DB = Pool | PoolClient;
 export const kinds = ["agents", "datasets", "connections", "rubrics"] as const;
@@ -140,7 +165,7 @@ export async function reviseDataset(
   space: string,
   baseId: string,
   id: string,
-  data: Pick<Dataset, "name" | "cases">,
+  data: Omit<Dataset, "id" | "version" | "autoSourceId">,
 ) {
   return transaction(async (db) => {
     await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [space]);
@@ -150,7 +175,12 @@ export async function reviseDataset(
     );
     const base = rows[0]?.value as Dataset | undefined;
     if (!base || base.id !== baseId) throw Error("评测集已更新，请刷新页面后重新编辑");
-    await addAsset(db, space, "datasets", { ...data, id, version: (base.version ?? 1) + 1 });
+    await addAsset(db, space, "datasets", {
+      ...base,
+      ...data,
+      id,
+      version: (base.version ?? 1) + 1,
+    });
   });
 }
 export async function workspace(space: string, db: DB = storage().db) {
@@ -172,7 +202,7 @@ export async function workspace(space: string, db: DB = storage().db) {
 
 // Each gzip member is independently readable by S3 byte range. One PUT per experiment.
 async function pack(t: Trial) {
-  const { trace, outcome, checks, judge, review, media, debugLog, ...metrics } = t;
+  const { trace, spans, outcome, checks, judge, review, media, debugLog, ...metrics } = t;
   const { details, ...score } = judge ?? {};
   const result: TrialRow = {
     ...metrics,
@@ -181,11 +211,43 @@ async function pack(t: Trial) {
     judge: judge ? (score as Omit<NonNullable<Trial["judge"]>, "details">) : undefined,
   };
   const data = await compress(
-    JSON.stringify({ trace, outcome, checks, details, media, debugLog }) + "\n",
+    JSON.stringify({ trace, spans, outcome, checks, details, media, debugLog }) + "\n",
   );
   return { data, result, review, extras: (media ? MEDIA : 0) | (debugLog ? LOG : 0) };
 }
-export async function writeRun(db: DB, space: string, run: Run, state: Workspace) {
+// Per-snapshot mistake sets. Lock with manual revisions and use case IDs to
+// deduplicate repeated trials, concurrent versions and retries without overwriting edits.
+async function collectFailures(db: DB, space: string, run: Run) {
+  if (!run.dataset.autoFailures || run.dataset.category === "mistakes") return;
+  const failed = new Set(run.trials.filter((t) => !t.passed).map((t) => t.caseId));
+  if (!failed.size) return;
+  await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [space]);
+  const { rows } = await db.query(
+    `SELECT DISTINCT ON (value->>'name') value FROM ek_assets
+    WHERE space=$1 AND kind='datasets' ORDER BY value->>'name',seq DESC`,
+    [space],
+  );
+  const all: Dataset[] = rows.map((r) => r.value);
+  const targets = all.filter((d) => d.autoSourceId === run.dataset.id && d.category === "mistakes");
+  const known = new Set(targets.flatMap((d) => d.cases.map((c) => c.id)));
+  const extra = run.dataset.cases
+    .filter((c) => failed.has(c.id) && !known.has(c.id))
+    .map((c) => ({ ...c, origin: { ...c.origin, runId: run.id } }));
+  if (!extra.length) return;
+  const prior = targets.find((d) => d.cases.length + extra.length <= 100);
+  const base = "错题 · " + run.dataset.name.slice(0, 70) + " v" + (run.dataset.version ?? 1);
+  let name = base;
+  for (let i = 2; all.some((d) => d.name === name); i++) name = base + " · " + i;
+  await addAsset(db, space, "datasets", {
+    name: prior?.name ?? name,
+    id: randomUUID(),
+    version: prior ? (prior.version ?? 1) + 1 : 1,
+    autoSourceId: run.dataset.id,
+    category: "mistakes",
+    cases: [...(prior?.cases ?? []), ...extra],
+  });
+}
+export async function writeRun(db: DB, space: string, run: Run, state: Workspace, replay = false) {
   const agent = state.agents.find((a) => a.id === run.agent.id);
   const dataset = state.datasets.find((d) => d.id === run.dataset.id);
   if (
@@ -221,6 +283,7 @@ export async function writeRun(db: DB, space: string, run: Run, state: Workspace
     AS x(idx int,result json,review json,pos int,bytes int,sha text,extras int)`,
     [space, run.id, JSON.stringify(rows)],
   );
+  if (!replay) await collectFailures(db, space, run);
 }
 export type Part = {
   idx: number;
@@ -234,17 +297,19 @@ export type Part = {
   sha: string;
 };
 export type Payload = Partial<
-  Pick<Trial, "trace" | "outcome" | "checks" | "media" | "debugLog">
+  Pick<Trial, "trace" | "spans" | "outcome" | "checks" | "media" | "debugLog">
 > & {
   details?: NonNullable<Trial["judge"]>["details"];
   result?: TrialRow;
 };
 export type Archive = Record<number, Payload>;
-export async function readArchive(key: string | null): Promise<Archive> {
-  if (!key) return {};
+export async function readCompressed<T>(key: string): Promise<T> {
   const data = await buffer(await storage().s3.getObject(bucket, key));
   if (!key.endsWith("/" + digest(data) + ".gz")) throw Error("归档完整性校验失败");
   return JSON.parse((await expand(data)).toString());
+}
+export async function readArchive(key: string | null): Promise<Archive> {
+  return key ? readCompressed<Archive>(key) : {};
 }
 export async function decode(row: Part, data: Buffer): Promise<Payload> {
   if (data.length !== row.bytes || digest(data) !== row.sha) throw Error("轨迹内容校验失败");
@@ -375,7 +440,7 @@ export async function initialize(
       for (const item of [...state[kind]].reverse()) await addAsset(db, p.id, kind, item);
     for (const summary of [...state.runs].reverse()) {
       const run = original ? original.read(summary.id) : runs.find((r) => r.id === summary.id)!;
-      await writeRun(db, p.id, run, state);
+      await writeRun(db, p.id, run, state, true);
       if (original && !isDeepStrictEqual(await readRun(p.id, summary.id, false, db), run))
         throw Error("迁移回读不一致 " + summary.id);
     }

@@ -1,7 +1,9 @@
+import { versionLabel } from "./tracing";
 import { randomUUID } from "node:crypto";
 import { request as http } from "node:http";
 import { request as https } from "node:https";
 import type { PoolClient } from "pg";
+import { compatible } from "./experiments";
 import type { JobInfo, JobState } from "./experiments";
 import type { Notice, Policy } from "./planning";
 import { measure, point, regressionAlerts, type ComparisonResult } from "./regression";
@@ -75,19 +77,19 @@ export async function recordNotice(
               [space, baseline.reportId],
             )
           ).rows[0]?.summary;
-    if (base && points.length === ids.length) {
+    if (base && points.length === ids.length && rows.every((r) => compatible(base, r.summary))) {
       comparison = measure(point(base), points, baseline.limits);
       await db.query(
         "UPDATE ek_jobs SET info=jsonb_set(info,'{comparison}',$3::jsonb) WHERE space=$1 AND id=$2",
         [space, jobId, comparison],
       );
       added.push(...regressionAlerts(comparison, points, baseline));
-    } else added.push("无法读取基线或完整报告，请检查计划配置和存储。");
+    } else added.push("基线、环境或评审版本不一致，或部分报告缺失。本轮不判断回退。");
   }
   if (!policy || policy.mode === "off") return;
   const results = rows.map(({ summary: r }) => ({
     id: r.id,
-    agent: r.agent.name + " " + r.agent.version,
+    agent: r.agent.name + " " + versionLabel(r.agent),
     passed: r.stats.passed,
     total: r.stats.total,
     avgMs: r.stats.ms / r.stats.total,

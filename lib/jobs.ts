@@ -12,7 +12,8 @@ import {
   type JobState,
   type JobVersion,
 } from "./experiments";
-import { project, storage, transaction, writeRun, type Project } from "./storage";
+import { storage, transaction, writeRun, type Project } from "./storage";
+import { pollProjects } from "./projects";
 
 const command = z.discriminatedUnion("type", [
   z
@@ -63,9 +64,10 @@ export function jobTemplate(
     mode: plan.mode,
     concurrency: Math.min(concurrency, plan.agents.length),
     each: plan.indices.length,
-    versions: plan.agents.map(({ name, version }) => ({
+    versions: plan.agents.map(({ name, version, environment }) => ({
       name,
       version,
+      environment,
       done: 0,
       failed: 0,
       stage: "等待",
@@ -83,7 +85,7 @@ export async function jobCommand(p: Project, body: unknown) {
       a.webhook && a.policy && a.policy.mode !== "off" ? protectHook(p, a.webhook).secret : null;
     await storage().db.query(
       "INSERT INTO ek_jobs(space,id,state,request,info,hook) VALUES($1,$2,'queued',$3,$4,$5)",
-      [p.id, id, a.data, info, hook],
+      [p.id, id, plan.request, info, hook],
     );
     return { job: publicJob({ id, state: "queued", info }) };
   }
@@ -160,7 +162,7 @@ async function processJob(
   signal: AbortSignal,
 ) {
   const key = [p.id, row.id, owner];
-  const plan = await prepare(p, row.request);
+  const plan = await prepare(p, row.request, true);
   const { info } = row;
   let stop = false,
     cursor = 0;
@@ -288,7 +290,7 @@ async function settle(p: Project, id: string, owner: string, failed: boolean) {
 }
 
 // A session lock, not a long transaction, spans the external requests.
-export async function drain(p: Project) {
+export async function drain(p: Project, maxJobs = Infinity) {
   const { db } = storage();
   const pending = await db.query(
     "SELECT 1 FROM ek_jobs WHERE space=$1 AND state IN ('queued','running','pausing','cancelling') LIMIT 1",
@@ -305,7 +307,7 @@ export async function drain(p: Project) {
     acquired = (await lock.query("SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS ok", key))
       .rows[0].ok;
     if (!acquired) return;
-    while (!controller.signal.aborted) {
+    for (let i = 0; i < maxJobs && !controller.signal.aborted; i++) {
       const owner = randomUUID();
       const job = await claim(p, owner);
       if (!job) break;
@@ -329,17 +331,6 @@ const runtime = globalThis as typeof globalThis & { evalkitWorker?: boolean };
 export function startWorker() {
   if (runtime.evalkitWorker) return;
   runtime.evalkitWorker = true;
-  for (const name of ["demo", "local"] as const) {
-    async function tick() {
-      let delay = 500;
-      try {
-        await drain(project(name));
-      } catch {
-        delay = 10000;
-        console.error("评测队列暂不可用，请检查本机存储并运行 npm run storage:up", name);
-      }
-      setTimeout(tick, delay).unref();
-    }
-    void tick();
-  }
+  // Yield after each job so a continuously busy project cannot monopolize the pool.
+  pollProjects((p) => drain(p, 1), 500, "评测队列");
 }

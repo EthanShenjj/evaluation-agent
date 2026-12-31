@@ -1,3 +1,4 @@
+import { CollectCases } from "./collect-cases";
 import { useState } from "react";
 import {
   Database,
@@ -9,13 +10,13 @@ import {
   Pencil,
   FileJson,
 } from "lucide-react";
-import { type Dataset, type Case, needsJudge } from "../lib/engine";
+import { datasetLabels, type Dataset, type Case, needsJudge } from "../lib/engine";
 import { mergeCases } from "../lib/case-fields";
 import { Modal, Empty, download, SearchBox, saveExcel } from "./shared";
 import { CaseEditor } from "./case-editor";
 
 type Save = (cases: Case[], newName?: string) => Promise<void>;
-type Dialog = { kind: "new" | "import" } | { kind: "edit" | "delete"; item: Case };
+type Dialog = { kind: "new" | "import" | "settings" } | { kind: "edit" | "delete"; item: Case };
 async function exportBook(name: string, cases?: Case[]) {
   const { makeExcel } = await import("../lib/case-excel");
   const bytes = await makeExcel(cases);
@@ -186,7 +187,9 @@ export function Datasets({
   const [dialog, show] = useState<Dialog>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const dataset = datasets.find((d) => d.id === selected) ?? datasets[0];
+  const [category, filter] = useState("");
+  const visible = datasets.filter((d) => !category || (d.category ?? "benchmark") === category);
+  const dataset = visible.find((d) => d.id === selected) ?? visible[0];
   if (!dataset) return <Empty text="请先新建评测集" />;
   const cases = dataset.cases;
   const rows = cases.filter((c) =>
@@ -201,7 +204,7 @@ export function Datasets({
   }
   const save: Save = async (next, newName) => {
     if (newName !== undefined && !newName) throw Error("请填写评测集名称");
-    const data = { name: newName ?? dataset.name, cases: next };
+    const data = { name: newName ?? dataset.name, category: dataset.category, cases: next };
     await submit(
       newName ? { type: "dataset", data } : { type: "reviseDataset", id: dataset.id, data },
     );
@@ -227,8 +230,29 @@ export function Datasets({
           <h2>全部评测集</h2>
           <small>{datasets.length}</small>
         </div>
+        <div className="type-filter">
+          <select
+            aria-label="按类型筛选"
+            value={category}
+            onChange={(e) => {
+              filter(e.target.value);
+              search("");
+            }}
+          >
+            <option value="">全部类型</option>
+            {Object.entries(datasetLabels).map(([v, label]) => (
+              <option
+                key={v}
+                disabled={!datasets.some((d) => (d.category ?? "benchmark") === v)}
+                value={v}
+              >
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
         <div>
-          {datasets.map((d) => (
+          {visible.map((d) => (
             <button
               key={d.id}
               aria-pressed={d.id === dataset.id}
@@ -253,6 +277,8 @@ export function Datasets({
               <span className="rev">v{dataset.version ?? 1}</span>
             </div>
             <p>
+              {datasetLabels[dataset.category ?? "benchmark"]} ·{" "}
+              {dataset.autoFailures && dataset.category !== "mistakes" ? "自动收集失败 · " : ""}
               {cases.length} 条用例　·　{cases.filter(needsJudge).length} 条需要 Judge
             </p>
           </div>
@@ -282,6 +308,18 @@ export function Datasets({
         </div>
         <div className="between ds-tools">
           <SearchBox query={query} set={search} />
+          <button className="link" onClick={() => show({ kind: "settings" })}>
+            类型与收集设置
+          </button>
+          {dataset.category === "mistakes" && (
+            <CollectCases
+              category="regression"
+              source={dataset.name}
+              items={cases}
+              datasets={datasets}
+              submit={submit}
+            />
+          )}
           <button className="link" onClick={() => download(cases, dataset.name)}>
             <FileJson size={15} />
             导出 JSON
@@ -365,6 +403,50 @@ export function Datasets({
           save={save}
           close={close}
         />
+      )}
+      {dialog?.kind === "settings" && (
+        <Modal title="类型与收集设置" close={close}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const fields = new FormData(e.currentTarget);
+              const category = fields.get("category");
+              void execute(async () => {
+                await submit({
+                  type: "reviseDataset",
+                  id: dataset.id,
+                  data: {
+                    name: dataset.name,
+                    cases,
+                    category,
+                    autoFailures: category !== "mistakes" && fields.has("autoFailures"),
+                  },
+                });
+                close();
+              });
+            }}
+          >
+            <label>
+              评测集类型
+              <select name="category" defaultValue={dataset.category ?? "benchmark"}>
+                {Object.entries(datasetLabels).map(([v, label]) => (
+                  <option key={v} value={v}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="auto-fail">
+              <input type="checkbox" name="autoFailures" defaultChecked={dataset.autoFailures} />
+              自动收集失败用例到错题集（错题集自身除外）
+            </label>
+            <p>保存后生成新版本。新版本按用例 ID 去重收集，已有执行计划继续使用旧版本。</p>
+            {error && <p className="error">{error}</p>}
+            <button className="primary" disabled={busy}>
+              保存设置
+            </button>
+          </form>
+        </Modal>
       )}
       {dialog?.kind === "import" && <ImportDialog dataset={dataset} save={save} close={close} />}
       {dialog?.kind === "delete" && (

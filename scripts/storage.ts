@@ -4,6 +4,10 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Workspace, Run } from "../lib/engine";
 import { getSecret } from "../lib/vault";
+import { listProjects } from "../lib/projects";
+import { queryTraces } from "../lib/trace-store";
+import { graphError, summarizeTrace } from "../lib/tracing";
+import { readEvents } from "../lib/lab-archive";
 import {
   initialize,
   datasetById,
@@ -12,9 +16,83 @@ import {
   readRun,
   readTrial,
   storage,
+  transaction,
   workspace,
   type Project,
 } from "../lib/storage";
+
+async function verifySchema() {
+  const required: Record<string, string[]> = {
+    ek_spaces: ["policy", "redaction_salt"],
+    ek_projects: ["namespace", "name", "seq"],
+    ek_traces: ["updated", "spans", "archive_key", "archive_bytes"],
+    ek_lab_settings: ["observe", "hosts", "tools"],
+    ek_lab_runners: ["token_hash", "capabilities"],
+    ek_lab_tasks: ["spec", "policy", "ended", "summary", "pinned"],
+    ek_lab_events: ["object_key", "bytes", "raw_bytes", "sha", "event_hashes", "archived"],
+    ek_lab_cases: ["scenario"],
+    ek_lab_scores: ["result", "revision", "scenario", "through"],
+    ek_lab_baselines: ["snapshot"],
+    ek_judge_policies: ["revision", "config"],
+    ek_judge_audit: ["detail"],
+  };
+  const { rows } = await storage().db.query(
+    `SELECT table_name,column_name FROM information_schema.columns
+     WHERE table_schema=current_schema() AND table_name=ANY($1::text[])`,
+    [Object.keys(required)],
+  );
+  const known = new Set(rows.map((r) => r.table_name + "." + r.column_name));
+  for (const [table, columns] of Object.entries(required)) {
+    for (const field of ["space", ...columns])
+      if (!known.has(table + "." + field))
+        throw Error("存储结构缺少 " + table + "." + field + "，请先运行 npm run storage:up");
+  }
+}
+
+// Read-only validation. Keep each object read under the same shared lock as
+// normal detail requests. Only identifiers are paged into memory up front.
+async function verifyEvidence(space: string) {
+  const { db } = storage();
+  let inbox = 0, lab = 0;
+  for (const source of ["inbox", "lab"] as const) {
+    let after = "";
+    for (;;) {
+      const { rows } = await db.query<{ id: string }>(
+        source === "inbox"
+          ? "SELECT id FROM ek_traces WHERE space=$1 AND id>$2 ORDER BY id LIMIT 200"
+          : "SELECT DISTINCT task AS id FROM ek_lab_events WHERE space=$1 AND task>$2 ORDER BY task LIMIT 200",
+        [space, after],
+      );
+      if (!rows.length) break;
+      for (const { id } of rows) {
+        after = id;
+        if (source === "inbox") {
+          const record = await queryTraces(space, new URLSearchParams({ id }));
+          if (!record || !("spans" in record) || !record.spans.length ||
+              record.spans.some((s) => s.traceId !== id) || graphError(record.spans) ||
+              !isDeepStrictEqual(JSON.parse(JSON.stringify(summarizeTrace(record.spans))), record.summary))
+            throw Error("采集轨迹不完整 " + id);
+          inbox++;
+        } else {
+          await transaction(async (client) => {
+            const { rows: chunks } = await client.query<{ object_key: string; archived: boolean }>(
+              "SELECT object_key,archived FROM ek_lab_events WHERE space=$1 AND task=$2 ORDER BY seq FOR SHARE",
+              [space, id],
+            );
+            if (chunks.some((c) =>
+              !c.object_key.startsWith(space + "/lab/" + (c.archived ? "archive/" : "hot/") + id + "/"),
+            ))
+              throw Error("实验室证据路径错误 " + id);
+            const record = await readEvents(client, space, id);
+            if (!record.events.length) throw Error("实验室证据不完整 " + id);
+            lab += chunks.length;
+          });
+        }
+      }
+    }
+  }
+  return { inbox, lab };
+}
 
 function legacy(p: Project) {
   const files = existsSync(p.dir) ? readdirSync(p.dir).filter((f) => f.endsWith(".json")) : [];
@@ -87,6 +165,7 @@ async function verify(p: Project, original: ReturnType<typeof legacy>) {
     }
   }
   if (old.size) throw Error("缺失旧实验");
+  const evidence = await verifyEvidence(p.id);
   console.log(p.space, {
     agents: state.agents.length,
     datasets: state.datasets.length,
@@ -94,20 +173,23 @@ async function verify(p: Project, original: ReturnType<typeof legacy>) {
     trials: count,
     reviews,
     legacy: original?.state.runs.length ?? 0,
+    ...evidence,
   });
 }
 async function main() {
   const op = process.argv[2];
   if (!["start", "verify", "migrate"].includes(op)) throw Error("请选择 start、migrate 或 verify");
   if (op !== "verify") await install();
-  for (const name of ["demo", "local"] as const) {
+  else await verifySchema();
+  const names = op === "verify" ? (await listProjects()).map((p) => p.space) : ["demo", "local"];
+  for (const name of names) {
     const p = project(name);
     const initialized = await storage().db.query("SELECT 1 FROM ek_spaces WHERE space=$1", [p.id]);
     if (op === "start" && initialized.rowCount) {
       console.log(name, "已就绪");
       continue;
     }
-    const original = legacy(p);
+    const original = name.startsWith("p-") ? undefined : legacy(p);
     if (op !== "verify") {
       if (!initialized.rowCount && original)
         for (const c of original.state.connections) getSecret(p.dir, c);

@@ -1,3 +1,4 @@
+import { versionLabel } from "./tracing";
 import ExcelJS from "exceljs";
 import type { ReportIndex } from "./engine";
 import { caseResults, compatible } from "./experiments";
@@ -45,6 +46,7 @@ export async function reportExcel(reports: ReportIndex[]) {
       "批次 ID",
       "重试来源 ID",
       "重试次数",
+      "环境",
     ],
     [
       12, 32, 26, 16, 22, 17, 18, 10, 10, 16, 14, 14, 21, 13, 16, 16, 18, 18, 18, 25, 28, 12, 8, 16,
@@ -60,7 +62,7 @@ export async function reportExcel(reports: ReportIndex[]) {
       "用例 ID",
       "用户输入",
       "k",
-      ...reports.map((r, i) => `#${i + 1} ${r.agent.name} · ${r.agent.version} 通过次数`),
+      ...reports.map((r, i) => `#${i + 1} ${r.agent.name} · ${versionLabel(r.agent)} 通过次数`),
       "较基线改善",
       "较基线回退",
     ],
@@ -99,6 +101,7 @@ export async function reportExcel(reports: ReportIndex[]) {
       "复核结论",
       "复核说明",
       "本次重试",
+      "环境",
     ],
     [10, 24, 15, 22, 10, 10, 20, 42, 15, 14, 12, 42, 14, 16, 16, 20, 45, 15, 45, 15],
   );
@@ -138,6 +141,7 @@ export async function reportExcel(reports: ReportIndex[]) {
       r.batch?.id,
       r.retry?.of,
       r.retry?.indices.length,
+      r.agent.environment ?? "test",
     ]);
     r.trials.forEach((t, j) => {
       const row = details.addRow([
@@ -163,6 +167,7 @@ export async function reportExcel(reports: ReportIndex[]) {
         t.review?.decision,
         t.review?.note,
         r.retry ? (r.retry.indices.includes(j) ? "是" : "否") : null,
+        r.agent.environment ?? "test",
       ]);
       row.getCell(6).font = { bold: true, color: { argb: t.passed ? "FF087C61" : "FFBF344C" } };
     });

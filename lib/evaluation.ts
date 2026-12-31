@@ -5,6 +5,7 @@ import { simulate } from "./examples";
 import { execute, judge, combine } from "./providers";
 import { datasetById, readRun, workspace, type Project } from "./storage";
 import { getSecret } from "./vault";
+import { authorize, getJudgePolicy } from "./judge-policy";
 
 const batchSchema = runSchema
   .omit({ agentId: true, records: true })
@@ -25,7 +26,7 @@ export const evaluationSchema = z.discriminatedUnion("type", [
 export type Evaluation = z.infer<typeof evaluationSchema>;
 
 // Resolve immutable assets for both direct requests and persisted jobs. Clients never enter job data.
-export async function prepare(p: Project, a: Evaluation) {
+export async function prepare(p: Project, a: Evaluation, fromQueue = false) {
   const state = await workspace(p.id);
   let previous: Run | undefined;
   let config: z.infer<typeof batchSchema> | z.infer<typeof runSchema>;
@@ -64,6 +65,18 @@ export async function prepare(p: Project, a: Evaluation) {
     return { agent, runner: mode === "live" ? client(agent.connectionId) : undefined };
   });
   const reviewer = rubric ? client(rubric.connectionId) : undefined;
+  // Only read the revision from stored jobs/reports. External schemas never accept it.
+  const revision = fromQueue
+    ? ((a as Evaluation & { judgeRevision?: number }).judgeRevision ?? 0)
+    : previous
+      ? (previous.rubric?.judgeRevision ?? 0)
+      : undefined;
+  const frozen = reviewer ? await getJudgePolicy(p.id, revision) : undefined;
+  if (reviewer && frozen) {
+    if (!frozen.revision) throw Error("尚无评审授权，请在评分器中授权模型并重新提交实验或计划");
+    await authorize(p, frozen, "rubric", reviewer.config);
+  }
+  const request = frozen ? { ...a, judgeRevision: frozen.revision } : a;
   const indices = Array.from({ length: dataset.cases.length * k }, (_, i) => i).filter(
     (i) => !previous || canRetry(previous, previous.trials[i]),
   );
@@ -98,12 +111,12 @@ export async function prepare(p: Project, a: Evaluation) {
         trials[i] = grade(c, record);
       }
       const t = trials[i];
-      if (reviewer && rubric && !t.error) {
+      if (reviewer && rubric && frozen && !t.error) {
         await reviewing();
         const verdict =
           !Object.keys(t.outcome).length && !t.trace.length
             ? { details: [], ms: 0, tokens: 0, error: "缺少可评分的结果与轨迹" }
-            : await judge(reviewer, rubric, c, t, signal);
+            : await judge(reviewer, rubric, c, t, signal, p, frozen);
         trials[i] = combine(t, verdict, c.judgeThreshold ?? rubric.threshold);
       }
       return trials[i];
@@ -126,12 +139,16 @@ export async function prepare(p: Project, a: Evaluation) {
         source: src
           ? { id: src.id, name: src.name, model: src.model, protocol: src.protocol }
           : undefined,
-        rubric: rubric && reviewer ? { ...rubric, model: reviewer.config.model } : undefined,
+        rubric:
+          rubric && reviewer
+            ? { ...rubric, model: reviewer.config.model, judgeRevision: frozen?.revision }
+            : undefined,
       };
     }
     return { trials, attempt, report };
   }
   return {
+    request,
     state,
     name,
     k,

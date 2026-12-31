@@ -74,6 +74,8 @@ flowchart LR
 
 ## HTTP 接口
 
+独立轨迹上报、OTLP/HTTP、SDK 和 CLI 见 [本机采集指南](./tracing.md)。
+
 基础路径为 `/api/evals?space=local`。space 仅支持 local、demo。POST 接受 JSON，单次请求上限 4 MiB。GET 工作区返回评测集、版本、连接元数据、评分标准和摘要列表，追加 `&id=实验ID` 获取完整报告。同一 URL 加 `&view=index` 只取轻量执行列表，加 `&index=0` 读取第一条完整执行。下表中 data 位于请求体顶层 type 的同级。
 
 | POST type | data 或字段 | 成功响应 |
@@ -82,8 +84,8 @@ flowchart LR
 | credential | 顶层 id、apiKey，空字符串清除 | state、id |
 | probe | 顶层 id，限 chat 连接 | ok |
 | rubric | name、connectionId、threshold、dimensions | state、id |
-| agent | name、version、model、可选 prompt、可选 connectionId | state、id |
-| dataset | name、cases 数组，空数组可建空集 | state、id |
+| agent | name、version、model、可选 environment（默认 test）、可选 prompt、可选 connectionId | state、id |
+| dataset | name、cases 数组，可选 category（benchmark、mistakes、regression）和 autoFailures，空数组可建空集 | state、id |
 | reviseDataset | 顶层 id 为当前版本 ID，data 含原 name 和目标 cases 完整数组 | state、新版 id |
 | enqueue | data 是完整的 run、batch 或 retry 命令，顶层 concurrency、policy、webhook 可选 | job，表示任务入库 |
 | schedule | data 为 run 或 batch，另传 timing、policy，可选 concurrency、webhook、baseline，编辑时附 id 和 revision | plans、notices、unread |
@@ -287,13 +289,13 @@ webhook 最多 2048 字符，支持 HTTPS 或本机回环 HTTP，不接受用户
 
 ### HTTP Agent
 
-连接类型 http。平台向指定服务 POST 下列 JSON，服务需自行实现工具调用，限制发布和真实触达。推荐在测试环境读回真实状态。示例沿用后文 WAIT-001。
+连接类型 http。已设置环境的版本会额外发送 environment 字段。平台向指定服务 POST 下列 JSON，服务需自行实现工具调用，限制发布和真实触达。推荐在测试环境读回真实状态。示例沿用后文 WAIT-001。
 
 ```json
 {"model":"marketing-agent","version":"v1","system":"只允许在测试环境操作","input":"等待 3 天后再判断，仅保存草稿。","caseId":"WAIT-001","attempt":1}
 ```
 
-返回下列对象。outcome 与 trace 必填，tokens、cost、error、ms 可选，外部调用实际耗时由 EvalKit 计时。未提供 tokens 或 cost 时按 0 聚合，真实调用的零金额显示为未上报。不要返回 API Key 或额外顶层字段。
+返回下列对象。outcome 必填，trace 与 spans 至少提供一个，tokens、cost、error、ms 可选，外部调用实际耗时由 EvalKit 计时。未提供 tokens 或 cost 时按 0 聚合，真实调用的零金额显示为未上报。不要返回 API Key 或额外顶层字段。
 
 ```json
 {

@@ -1,6 +1,7 @@
+import { versionLabel, environmentLabel, environments } from "../lib/tracing";
 import { useState, type FormEvent } from "react";
 import { Download, Upload } from "lucide-react";
-import { needsJudge, type Dataset, type Workspace, type Run } from "../lib/engine";
+import { datasetLabels, needsJudge, type Dataset, type Workspace, type Run } from "../lib/engine";
 import { versionLimit, maxConcurrency } from "../lib/experiments";
 import type { Plan, Policy } from "../lib/planning";
 import {
@@ -41,11 +42,13 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
   const [datasetId, setDataset] = useState(
     config?.datasetId ??
       prefill?.dataset.id ??
+      options.find((d) => d.cases.length && d.category !== "mistakes")?.id ??
       options.find((d) => d.cases.length)?.id ??
       options[0]?.id,
   );
   const [blank, setBlank] = useState(true);
   const [agentId, setAgent] = useState(ids[0] ?? prefill?.agent.id ?? work.agents[0]?.id ?? "");
+  const [env, setEnv] = useState("test");
   const [binding, bind] = useState("");
   const bound = work.connections.find((c) => c.id === binding);
   const target = work.connections.find(
@@ -147,7 +150,12 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
               records: importing ? JSON.parse(json) : undefined,
             }
           : kind === "dataset"
-            ? { name: fields.name, cases: blank ? [] : JSON.parse(json) }
+            ? {
+                name: fields.name,
+                category: fields.category,
+                autoFailures: !!fields.autoFailures,
+                cases: blank ? [] : JSON.parse(json),
+              }
             : {
                 ...fields,
                 connectionId: binding || undefined,
@@ -227,6 +235,24 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
               defaultValue={config?.name ?? (prefill ? prefill.name + " · 复测" : "")}
             />
           </label>
+          {kind === "dataset" && (
+            <>
+              <label>
+                评测集类型
+                <select name="category">
+                  {Object.entries(datasetLabels).map(([value, label]) => (
+                    <option value={value} key={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="auto-fail">
+                <input name="autoFailures" type="checkbox" />
+                自动收集本版本的失败用例到错题集（错题集自身除外）
+              </label>
+            </>
+          )}
           {kind === "agent" && (
             <>
               <label>
@@ -240,6 +266,33 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                   ))}
                 </select>
               </label>
+              <label>
+                运行环境
+                <select
+                  name={env ? "environment" : undefined}
+                  value={env}
+                  onChange={(e) => setEnv(e.target.value)}
+                >
+                  {[
+                    ...new Set([
+                      ...environments,
+                      ...work.agents.map((a) => a.environment ?? "test"),
+                    ]),
+                  ].map((v) => (
+                    <option value={v} key={v}>
+                      {environmentLabel(v)}
+                    </option>
+                  ))}
+                  <option value="">自定义环境…</option>
+                </select>
+              </label>
+              {!env && (
+                <label>
+                  环境名称
+                  <input name="environment" required maxLength={64} placeholder="例如 staging" />
+                </label>
+              )}
+              <p>同名版本可在不同环境绑定不同连接。环境标签不会隔离外部工具，请核对连接地址。</p>
               <div className="split">
                 <label>
                   版本
@@ -289,7 +342,7 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                   {!work.agents.length && <option value="">请先在 Agent 管理中添加版本</option>}
                   {work.agents.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.name} · {a.version}
+                      {a.name} · {versionLabel(a)}
                     </option>
                   ))}
                 </select>
@@ -322,7 +375,7 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                               }
                             />
                             <span>
-                              {a.name} · {a.version}
+                              {a.name} · {versionLabel(a)}
                             </span>
                             <small>{missing ? "未绑定连接" : a.model}</small>
                           </label>
@@ -337,7 +390,8 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                   <select value={datasetId} onChange={(e) => setDataset(e.target.value)}>
                     {options.map((d) => (
                       <option key={d.id} value={d.id} disabled={!d.cases.length}>
-                        {d.name} v{d.version ?? 1}（{d.cases.length} 条）
+                        {d.name} v{d.version ?? 1}（{d.cases.length} 条） ·{" "}
+                        {datasetLabels[d.category ?? "benchmark"]}
                       </option>
                     ))}
                   </select>
@@ -353,6 +407,11 @@ export function NewForm({ kind, space, work, close, submit, prefill, schedule }:
                   </select>
                 </label>
               </div>
+              {mode === "live" && agents.some((a) => a?.environment === "production") && (
+                <p className="notice">
+                  已选择生产环境。真实调用可能产生业务操作，请核对连接和权限。
+                </p>
+              )}
               {batch && (
                 <div className="parallel-setting">
                   <label>

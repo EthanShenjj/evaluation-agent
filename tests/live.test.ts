@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { combine, scoreVerdict } from "../lib/providers";
@@ -69,6 +69,9 @@ test("在线与导入评审、凭据轮换、异常和并发保存", async (t) =
   const { mutate, load } = await import("../lib/store");
   let version = 1,
     bad = false;
+  let reviews = 0;
+  let onMetric: (() => Promise<void>) | undefined;
+  const metricRequests: string[] = [];
   const errors: string[] = [];
   const server = createServer(async (req, res) => {
     let raw = "";
@@ -94,7 +97,22 @@ test("在线与导入评审、凭据轮换、异常和并发保存", async (t) =
       return;
     }
     if (req.headers.authorization !== "Bearer judge-secret-" + version) errors.push("credential");
+    if (data.messages[0].content.startsWith("Follow the evaluator")) {
+      metricRequests.push(raw);
+      await onMetric?.();
+      const content = JSON.stringify({ verdicts: [{ verdict: "yes", reason: "correct" }] });
+      res.end(JSON.stringify({ choices: [{ message: { content } }], usage: { total_tokens: 5 } }));
+      return;
+    }
     if (data.messages[0].content.startsWith("你是独立")) {
+      reviews++;
+      if (
+        raw.includes("internal-criteria") ||
+        Object.keys(JSON.parse(data.messages[1].content)).some(
+          (k) => !["input", "outcome"].includes(k),
+        )
+      )
+        errors.push("unapproved judge fields");
       if (bad) {
         res.end(JSON.stringify({ choices: [{ message: { content: "invalid" } }] }));
         return;
@@ -160,6 +178,19 @@ test("在线与导入评审、凭据轮换、异常和并发保存", async (t) =
   const data = { agentId, datasetId, rubricId, name: "test", mode: "live", k: 2 };
   const run = async (options: object = {}) =>
     (await load("local", await save({ type: "run", data: { ...data, ...options } }))) as Run;
+  await assert.rejects(run(), /评审授权/);
+  const { saveJudgePolicy } = await import("../lib/judge-policy");
+  const { project } = await import("../lib/storage");
+  await saveJudgePolicy(
+    project("local"),
+    {
+      target: "local",
+      connectionId: b,
+      metrics: ["rubric"],
+      fields: ["input", "reply", "rubric"],
+    },
+    0,
+  );
   const [report] = await Promise.all([
     run(),
     save({ type: "agent", data: { name: "a2", model: "m", version: "2" } }),
@@ -213,6 +244,66 @@ test("在线与导入评审、凭据轮换、异常和并发保存", async (t) =
   assert.equal(updated.trials[0].outcome.answer, "A");
   assert.equal(updated.stats.passed, 1);
   assert.equal(updated.stats.judge?.average, 75);
+  const { prepare } = await import("../lib/evaluation");
+  const { rulesOnly } = await import("../lib/judge-fields");
+  const p = project("local");
+  const submitted = await prepare(p, { type: "run", data: { ...data, mode: "live" } });
+  const expanded = {
+    target: "local",
+    connectionId: b,
+    metrics: ["rubric"],
+    fields: ["input", "reply", "rubric", "reference", "expected", "tools"],
+  };
+  await saveJudgePolicy(p, expanded, 1);
+  const resumed = await prepare(p, submitted.request, true);
+  const lane = resumed.versionPlan(0, Date.now());
+  const signal = new AbortController().signal;
+  const ok = await lane.attempt(0, signal, async () => {});
+  assert.equal(ok.passed, true);
+  const calls = reviews;
+  const revoked = await lane.attempt(1, signal, async () => {
+    await saveJudgePolicy(p, rulesOnly, 2);
+  });
+  assert.ok(revoked.judge?.error);
+  await assert.rejects(prepare(p, submitted.request, true), /评审/);
+  await assert.rejects(save({ type: "retry", id: imported.id }), /评审/);
+  await assert.rejects(saveJudgePolicy(p, expanded, 2), /授权已变化/);
+  assert.equal(reviews, calls);
+  if (process.env.EVALKIT_DEEPEVAL_PYTHON || existsSync(".evalkit/evaluators/bin/python")) {
+    const { gradeLab } = await import("../lib/lab-grade");
+    const { waitCase } = await import("../lib/lab-types");
+    const granted = await saveJudgePolicy(
+      p,
+      {
+        target: "local",
+        connectionId: b,
+        metrics: ["argument"],
+        fields: ["input", "tools", "args"],
+      },
+      3,
+    );
+    // Revoke on receipt of DeepEval's first query, before its explanation request.
+    onMetric = async () => {
+      await saveJudgePolicy(p, rulesOnly, 4);
+    };
+    const diagnostics = await gradeLab(p, granted, waitCase, [
+      { kind: "user", eventId: "input", at: 1, text: "配置等待 3 天" },
+      {
+        kind: "call",
+        eventId: "save",
+        at: 2,
+        name: "draft.save",
+        args: { wait_hours: 72, apiKey: "FAKE_SECRET_MARKER" },
+        output: { status: "private_result" },
+      },
+      { kind: "reply", eventId: "reply", at: 3, text: "private_reply" },
+      { kind: "end", eventId: "end", at: 4, complete: true },
+    ]);
+    assert.equal(metricRequests.length, 1);
+    assert.match(metricRequests[0], /wait_hours/);
+    assert.doesNotMatch(metricRequests[0], /FAKE_SECRET_MARKER|private_result|private_reply/);
+    assert.equal(diagnostics.metrics.find((m) => m.id === "argument")?.status, "skipped");
+  }
   for (const f of readdirSync(join(dir, "local")))
     assert(!readFileSync(join(dir, "local", f)).includes("-secret"));
   assert.deepEqual(errors, []);

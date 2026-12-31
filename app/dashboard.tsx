@@ -26,7 +26,8 @@ import { stamp, pct, num, Select, RunTable, Empty } from "./shared";
 const colors = ["#6955e9", "#468ef7", "#ffa94d", "#f4768d", "#15b49c", "#ac71dc"];
 function aggregate(runs: Summary[]) {
   const s = { total: 0, passed: 0, ms: 0, all: 0, count: 0, correct: 0, tools: 0, first: 0 };
-  for (const r of runs) for (const key of Object.keys(s) as (keyof typeof s)[]) s[key] += r.stats[key];
+  for (const r of runs)
+    for (const key of Object.keys(s) as (keyof typeof s)[]) s[key] += r.stats[key];
   const ratio = (a: number, b: number) => (b ? (100 * a) / b : null);
   return {
     runs: runs.length,
@@ -39,7 +40,15 @@ function aggregate(runs: Summary[]) {
   };
 }
 type Props = { runs: Summary[]; days: number; open: (id: string) => void; more: () => void };
-export function Dashboard({ runs, days, open, more }: Props) {
+export function Dashboard({ runs: allRuns, days, open, more }: Props) {
+  const sourceOf = (r: Summary) =>
+    (r.mode === "demo" ? "演示" : r.mode === "live" ? "在线" : "导入") +
+    " · " +
+    (r.agent.environment ?? "test");
+  const sources = [...new Set(allRuns.map(sourceOf))];
+  const [selected, select] = useState("");
+  const source = sources.includes(selected) ? selected : sources[0];
+  const runs = allRuns.filter((r) => sourceOf(r) === source);
   const [metric, setMetric] = useState("quality");
   const date = (offset: number) => {
     const d = new Date();
@@ -83,6 +92,18 @@ export function Dashboard({ runs, days, open, more }: Props) {
   ] as const;
   return (
     <>
+      {sources.length > 1 && (
+        <div className="row">
+          <span className="muted">统计来源</span>
+          <Select label="统计来源" value={source} onChange={select}>
+            {sources.map((s) => (
+              <option value={s} key={s}>
+                {s}
+              </option>
+            ))}
+          </Select>
+        </div>
+      )}
       <div className="metrics">
         {cards.map(({ key, label, icon: Icon, color }) => {
           const v = current[key],

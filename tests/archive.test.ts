@@ -24,6 +24,12 @@ test("归档分批处理、自动和手动策略、长期保留与无损导出",
   const at = (age: number) => run.time + age * dayMs;
   const first = run.trials[0];
   first.passed = true;
+  first.spans = [
+    {
+      traceId: "ab".repeat(16), spanId: "01".repeat(8), name: "example",
+      kind: "agent", status: "ok", startTime: 10, endTime: 55, output: {answer: "ok"},
+    },
+  ];
   first.debugLog = "调试内容";
   first.media = ["data:image/png;base64,AAA"];
   first.judge = { score: 98, details: [{ name: "准确", score: 4, reason: "通过" }], tokens: 20, ms: 14 };
@@ -56,6 +62,7 @@ test("归档分批处理、自动和手动策略、长期保留与无损导出",
   assert.equal(moved?.media, 1);
   assert.deepEqual(await readRun(p.id, run.id, false), run);
   const cold = (await load("local", run.id, "index")) as ReportIndex;
+  assert(!("spans" in cold.trials[0]));
   assert.ok(cold.trials[0].archived && !cold.trials[1].archived && cold.trials[3].pinned);
   assert.equal((await archive(p.id, false, at(179)))?.runs, 0);
   assert.ok((await archive(p.id, false, at(180)))!.traces > 0);

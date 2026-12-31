@@ -21,14 +21,22 @@ function size(n: number) {
   }
   return Number(n.toFixed(1)) + " " + units[i];
 }
-const status = (job: History) =>
-  job.failed
-    ? "有 " + job.failed + " 项失败，下次扫描重试"
-    : job.runs
-      ? "已归档 " + job.runs + " 个实验中的到期数据"
-      : "没有到期数据";
+function status(job: History) {
+  const groups = [
+    job.runs && job.runs + " 个实验中的到期数据",
+    job.inbox && job.inbox + " 条采集轨迹",
+    job.lab && job.lab + " 个实验室证据包",
+  ].filter(Boolean);
+  const error = job.failed ? "有 " + job.failed + " 项失败，下次扫描重试" : "";
+  if (!groups.length) return error || "没有到期数据";
+  return "已归档 " + groups.join("、") + (error ? "。" + error : "");
+}
 
-export function StorageManager({ space, open }: { space: string; open: (id: string) => void }) {
+type StorageProps = { space: string; open: (id: string) => void };
+export function StorageManager(props: StorageProps) {
+  return <ProjectStorage key={props.space} {...props} />;
+}
+function ProjectStorage({ space, open }: StorageProps) {
   const [info, set] = useState<Usage>(),
     [policy, edit] = useState<Policy>(defaults);
   const [message, notify] = useState(""),
@@ -88,7 +96,7 @@ export function StorageManager({ space, open }: { space: string; open: (id: stri
   ];
   const last = info.history[0];
   const due = info.due;
-  const forecast = `${num(due.traces)} 条 Trace、${num(due.scores)} 条评分、${num(due.media)} 组媒体、${num(due.logs)} 条日志`;
+  const forecast = `${num(due.traces)} 条 Trace（实验）、${num(due.scores)} 条评分、${num(due.media)} 组媒体、${num(due.logs)} 条日志、${num(info.inbox.due)} 条采集轨迹、${num(info.lab.due)} 个实验室证据包`;
   return (
     <div className="storage stack">
       <section className="panel padded stack">
@@ -134,6 +142,23 @@ export function StorageManager({ space, open }: { space: string; open: (id: stri
           ))}
         </div>
         <small>按当前项目的数据库行和压缩对象大小估算，不含索引、服务开销、备份或原始 JSON。</small>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr><th>数据来源</th><th>总数</th><th>已归档</th><th>数据库及在线对象</th><th>归档对象</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>采集轨迹</td><td>{num(info.inbox.total)}</td><td>{num(info.inbox.archived)}</td>
+                <td>{size(info.inbox.database)}</td><td>{size(info.inbox.cold)}</td>
+              </tr>
+              <tr>
+                <td>实验室证据包</td><td>{num(info.lab.total)}</td><td>{num(info.lab.archived)}</td>
+                <td>{size(info.lab.database + info.lab.hot)}</td><td>{size(info.lab.cold)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
       <div className="storage-grid">
         <section className="panel padded stack">
@@ -182,6 +207,21 @@ export function StorageManager({ space, open }: { space: string; open: (id: stri
                 </label>
               ))}
               <label className="retention-line">
+                归档独立采集轨迹
+                <input
+                  type="checkbox"
+                  style={{ width: 18, minHeight: 18, accentColor: "var(--purple)" }}
+                  checked={policy.inbox}
+                  onChange={(e) => {
+                    edit({ ...policy, inbox: e.target.checked });
+                    notify("");
+                  }}
+                />
+              </label>
+              <small>
+                此项默认关闭。开启后，SDK 和 OTLP 采集轨迹从最近一次新增节点开始计时，含异常节点的沿用失败 Trace 周期，其余沿用成功周期。关闭后手动归档也会跳过。
+              </small>
+              <label className="retention-line">
                 自动归档
                 <input
                   role="switch"
@@ -222,8 +262,8 @@ export function StorageManager({ space, open }: { space: string; open: (id: stri
             </div>
             <div className="archive-counts">
               {[
-                ["全部 Trace", info.total],
-                ["已归档 Trace", info.archived],
+                ["实验 Trace", info.total],
+                ["已归档实验 Trace", info.archived],
                 ["长期保护", info.protected],
               ].map(([s, n]) => (
                 <div key={s}>

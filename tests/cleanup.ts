@@ -1,6 +1,7 @@
 import { basename, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { storage, transaction, project } from "../lib/storage";
+import { storage, transaction, project, bucket } from "../lib/storage";
+import { listProjects } from "../lib/projects";
 
 // Restrict teardown to namespaces created in a randomized test directory.
 export async function cleanupFixture(dir: string) {
@@ -14,18 +15,16 @@ export async function cleanupFixture(dir: string) {
   const space = project("local").id;
   if (!/^[a-f0-9]{64}-local$/.test(space)) throw Error("测试项目不匹配");
   try {
-    for (const scope of [space, project("demo").id]) {
-      const keys = await transaction(async (client) => {
-        const { rows } = await client.query(
-          "SELECT object_key,archive_key FROM ek_runs WHERE space=$1",
-          [scope],
-        );
+    for (const entry of await listProjects()) {
+      const scope = project(entry.space).id;
+      if (!scope.startsWith(space.slice(0, 65))) throw Error("测试项目范围不匹配");
+      await transaction(async (client) => {
         for (const table of ["ek_trials", "ek_runs", "ek_assets", "ek_spaces"])
           await client.query("DELETE FROM " + table + " WHERE space=$1", [scope]);
-        return rows.flatMap((r) => [r.object_key, r.archive_key].filter(Boolean) as string[]);
       });
-      for (const key of keys)
-        if (key.startsWith(scope + "/")) await s3.removeObject("evalkit-traces", key);
+      // Also collect lab evidence, independent traces and uncommitted test objects.
+      for await (const obj of s3.listObjectsV2(bucket, scope + "/", true))
+        if (obj.name?.startsWith(scope + "/")) await s3.removeObject(bucket, obj.name);
     }
   } finally {
     await db.end();

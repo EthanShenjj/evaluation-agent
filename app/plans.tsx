@@ -1,3 +1,4 @@
+import { versionLabel } from "../lib/tracing";
 import { useState, useEffect, useRef } from "react";
 import {
   Bell,
@@ -260,15 +261,15 @@ export function PlanList({
               </div>
             </div>
             <p>
-              {p.template.versions.map((v) => v.name + " " + v.version).join("、")} · 并发{" "}
+              {p.template.versions.map((v) => v.name + " " + versionLabel(v)).join("、")} · 并发{" "}
               {p.template.concurrency}
               {selected
-                ? " · 同轮基线 " + selected.name + " " + selected.version
+                ? " · 同轮基线 " + selected.name + " " + versionLabel(selected)
                 : fixed
                   ? " · 固定基线 " +
                     fixed.agent.name +
                     " " +
-                    fixed.agent.version +
+                    versionLabel(fixed.agent) +
                     "（" +
                     stamp(fixed.time) +
                     "）"

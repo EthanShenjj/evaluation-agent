@@ -27,25 +27,26 @@ async function testBrowser() {
     });
     for (let i = 0; i < 100 && !ready && server.exitCode === null; i++) await sleep(150);
     if (!ready || server.exitCode !== null) throw Error("浏览器测试服务没有启动");
-    for (const suite of process.argv.includes("--datasets")
-      ? ["datasets"]
-      : process.argv.includes("--experiments")
-        ? ["experiments"]
-        : process.argv.includes("--queue")
-          ? ["background"]
-          : process.argv.includes("--plans")
-            ? ["schedules"]
-            : process.argv.includes("--history")
-              ? ["history"]
-              : [
-                  "browser",
-                  "online",
-                  "datasets",
-                  "experiments",
-                  "background",
-                  "schedules",
-                  "history",
-                ]) {
+    const suites = {
+      browser: "browser",
+      online: "online",
+      datasets: "datasets",
+      experiments: "experiments",
+      queue: "background",
+      plans: "schedules",
+      history: "history",
+      tracing: "tracing",
+      lab: "lab_runner",
+      labui: "lab_ui",
+    };
+    const selected = process.argv.includes("--ae-readonly")
+      ? [["probe", "ae_readonly"]]
+      : process.argv.includes("--manual-trial")
+        ? [["trial", "manual_trial"]]
+        : Object.entries(suites).filter(([flag]) => process.argv.includes("--" + flag));
+    for (const suite of selected.length
+      ? selected.map(([, name]) => name)
+      : Object.values(suites)) {
       execFileSync("python3", ["tests/" + suite + ".py", url], { stdio: "inherit" });
     }
   } finally {

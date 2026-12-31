@@ -9,3 +9,7 @@ next-env.d.ts
 .evalkit/
 
 __pycache__/
+
+sdk/typescript/dist/
+sdk/python/*.egg-info/
+sdk/python/build/

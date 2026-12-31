@@ -1,8 +1,13 @@
 import { request as http } from "node:http";
 import { request as https } from "node:https";
 import { z } from "zod";
+import type { Project } from "./storage";
+import type { Field, Metric } from "./judge-fields";
+import { authorize, startAudit, type JudgePolicy } from "./judge-policy";
+import { redact } from "./redact";
 import {
   recordSchema,
+  withToolList,
   type Case,
   type Connection,
   type JudgeResult,
@@ -14,6 +19,7 @@ import {
 
 export type Client = { config: Connection; key: string };
 class RemoteError extends Error {}
+export class JudgeAccessError extends RemoteError {}
 function message(e: unknown) {
   return e instanceof RemoteError ? e.message : "接口响应格式不符合约定";
 }
@@ -117,8 +123,17 @@ export async function probe(client: Client, signal: AbortSignal) {
 function parse(text: string) {
   return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gi, ""));
 }
+// Legacy flat tools serialize argument/result JSON into strings. Parse it first to
+// apply the same field-level redaction as for structured evidence.
+function safeToolText(value: string) {
+  try {
+    return JSON.stringify(redact(JSON.parse(value)));
+  } catch {
+    return redact(value);
+  }
+}
 const serviceResult = recordSchema
-  .pick({ outcome: true, trace: true, error: true, media: true, debugLog: true })
+  .pick({ outcome: true, trace: true, spans: true, error: true, media: true, debugLog: true })
   .extend({
     ms: recordSchema.shape.ms.optional(),
     tokens: recordSchema.shape.tokens.default(0),
@@ -140,6 +155,7 @@ export async function execute(
         {
           model: client.config.model,
           version: agent.version,
+          ...(agent.environment ? { environment: agent.environment } : {}),
           system: agent.prompt,
           input: c.input,
           caseId: c.id,
@@ -147,7 +163,7 @@ export async function execute(
         },
         signal,
       );
-      const data = serviceResult.parse(raw);
+      const data = serviceResult.parse(withToolList(raw));
       if (!data.error && !Object.keys(data.outcome).length)
         throw new RemoteError("Agent 未返回实际结果");
       return { ...base, ...data, ms: Date.now() - start };
@@ -205,6 +221,8 @@ export async function judge(
   c: Case,
   t: Trial,
   signal: AbortSignal,
+  project: Project,
+  policy: JudgePolicy,
 ): Promise<JudgeResult> {
   const start = Date.now();
   let tokens = 0;
@@ -215,26 +233,70 @@ export async function judge(
       "仅返回 JSON 对象，格式为 " +
         JSON.stringify({ scores: [{ name: "维度原名", score: 3, reason: "依据" }] }) +
         "。每个维度必须出现且只出现一次。",
-      "评分维度 " + JSON.stringify(rubric.dimensions),
+      "评分维度 " + JSON.stringify(redact(rubric.dimensions)),
     ].join("\n");
-    const answer = await chat(
+    const answer = await judgeChat(
+      project,
+      policy,
+      "rubric",
       client,
       system,
-      JSON.stringify({
-        input: c.input,
-        reference: c.reference,
-        expected: c.expected,
-        comparisons: c.operators,
-        outcome: t.outcome,
-        trace: t.trace,
-      }),
+      (fields) =>
+        JSON.stringify(
+          redact({
+            input: c.input,
+            ...(fields.includes("reference") && { reference: c.reference }),
+            ...(fields.includes("expected") && { expected: c.expected, comparisons: c.operators }),
+            outcome: t.outcome,
+            ...(fields.includes("tools") && {
+              trace: t.trace.map(({ tool, ok, args, result }) => ({
+                tool,
+                ok,
+                ...(fields.includes("args") && { args: safeToolText(args) }),
+                ...(fields.includes("outputs") && { result: safeToolText(result) }),
+              })),
+            }),
+          }),
+        ),
       signal,
     );
     tokens = answer.tokens;
-    return { ...scoreVerdict(parse(answer.text), rubric), tokens, ms: Date.now() - start };
+    return { ...redact(scoreVerdict(parse(answer.text), rubric)), tokens, ms: Date.now() - start };
   } catch (e) {
     signal.throwIfAborted();
     return { error: message(e), details: [], tokens, ms: Date.now() - start };
+  }
+}
+
+// The Python worker never receives credentials. All outbound judge calls, including
+// follow-up prompts, pass the policy check immediately before the network request.
+export async function judgeChat(
+  p: Project,
+  frozen: JudgePolicy,
+  metric: Metric,
+  client: Client,
+  system: string,
+  project: (fields: Field[]) => string,
+  signal: AbortSignal,
+) {
+  const grant = await authorize(p, frozen, metric, client.config).catch(() => {
+    throw new JudgeAccessError("评审授权已变更或不可用。本次请求未发送。");
+  });
+  const body = project(grant.fields);
+  signal.throwIfAborted();
+  const finish = await startAudit(p.id, grant).catch(() => {
+    throw new JudgeAccessError("发送前无法确认授权与审计记录。本次请求未发送。");
+  });
+  const start = Date.now();
+  let tokens = 0,
+    ok = false;
+  try {
+    const result = await chat(client, system, body, signal);
+    tokens = result.tokens;
+    ok = true;
+    return result;
+  } finally {
+    await finish(ok ? "ok" : "error", Date.now() - start, tokens);
   }
 }
 export function combine(trial: Trial, result: JudgeResult, threshold: number): Trial {

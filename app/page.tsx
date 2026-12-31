@@ -1,4 +1,5 @@
 "use client";
+import { environmentLabel, environments } from "../lib/tracing";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Bell,
@@ -13,13 +14,16 @@ import {
   CalendarDays,
   PanelLeft,
   Plus,
-  Layers3,
-  ChevronsUpDown,
+  ScanLine,
   Box,
   Download,
   HardDrive,
   Cable,
 } from "lucide-react";
+import { ProjectPicker } from "./project-picker";
+import { Lab } from "./lab";
+import { JudgePolicyPanel } from "./judge-policy";
+import { TraceInbox } from "./trace-inbox";
 import { PlanHistory } from "./plan-history";
 import { useSchedules, PlanList, Inbox, ExperimentTabs, type ExperimentTab } from "./plans";
 import type { Plan, Policy } from "../lib/planning";
@@ -46,6 +50,7 @@ const nav = [
   ["评分器", ListChecks],
   ["模型连接", Cable],
   ["存储管理", HardDrive],
+  ["Agent 实测", ScanLine],
 ] as const;
 const graders = [
   [
@@ -53,7 +58,7 @@ const graders = [
     "检查禁用工具的所有调用，以及 status 和 send_count 的预期值。即使调用被拦截，也计入违规尝试。",
   ],
   ["执行状态", "执行记录存在非空 error 时，该次任务直接失败。"],
-  ["工具调用", "必需工具至少成功调用一次。任何失败调用都会产生未通过的检查项。"],
+  ["工具调用", "必需工具至少成功调用一次。同次执行中失败后重试成功可通过，过程保留失败记录。"],
   [
     "业务与参数",
     "按用例配置的类型和比较方式检查字段，默认严格相等。时间、数量、比例等参数错误单独归类。未声明的额外字段不会扣分。",
@@ -87,15 +92,30 @@ async function api(space: string, id?: string, body?: unknown, view?: "index" | 
 }
 function Agents({ work }: { work: Workspace }) {
   const [detail, setDetail] = useState<Agent>();
+  const [environment, filter] = useState("");
+  const choices = new Set([...environments, ...work.agents.map((a) => a.environment ?? "test")]);
+  const visible = work.agents.filter(
+    (a) => !environment || (a.environment ?? "test") === environment,
+  );
   return (
     <section className="panel">
       <div className="panel-head">
-        <h2>Agent 版本 · {work.agents.length}</h2>
+        <h2>Agent 版本 · {visible.length}</h2>
+        <Select value={environment} onChange={filter} label="筛选 Agent 环境">
+          <option value="">全部环境</option>
+          {[...choices].map((v) => (
+            <option key={v} value={v}>
+              {environmentLabel(v)}
+            </option>
+          ))}
+        </Select>
       </div>
       {!work.agents.length ? (
         <Empty text="添加首个 Agent 版本后即可创建实验" />
+      ) : !visible.length ? (
+        <Empty text="该环境暂无 Agent 版本" />
       ) : (
-        work.agents.map((x) => (
+        visible.map((x) => (
           <button key={x.id} className="asset" onClick={() => setDetail(x)}>
             <AgentName agent={x} />
             <small>{x.model}</small>
@@ -107,6 +127,8 @@ function Agents({ work }: { work: Workspace }) {
         <Modal title={detail.name} close={() => setDetail(undefined)} large>
           <div className="stack">
             <AgentName agent={detail} />
+            <p>Agent ID　{detail.id}</p>
+            <p>环境　{detail.environment ?? "test"}</p>
             <p>
               模型　{detail.model} ·{" "}
               {work.connections.find((c) => c.id === detail.connectionId)?.name ?? "未绑定连接"}
@@ -121,7 +143,10 @@ function Agents({ work }: { work: Workspace }) {
 }
 export default function Page() {
   const [space, setSpace] = useState("");
-  useEffect(() => setSpace(localStorage.getItem("evalkit") === "local" ? "local" : "demo"), []);
+  useEffect(() => {
+    const saved = localStorage.getItem("evalkit");
+    setSpace(saved && /^(?:local|p-[a-f0-9-]{36})$/.test(saved) ? saved : "demo");
+  }, []);
   return space ? (
     <App
       key={space}
@@ -134,9 +159,11 @@ export default function Page() {
   ) : null;
 }
 function App({ space, change }: { space: string; change: (s: string) => void }) {
+  const [projectName, setProjectName] = useState("");
   const [work, setWork] = useState<Workspace>(),
     [page, setPage] = useState(0),
     [days, setDays] = useState(7);
+  const [inbox, setInbox] = useState(space !== "demo");
   const [comparison, setComparison] = useState<ReportIndex[]>([]);
   const [retry, setRetry] = useState<ReportIndex>();
   const [tab, setTab] = useState<ExperimentTab>("runs");
@@ -215,7 +242,22 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
     setError("");
     window.scrollTo(0, 0);
     if (window.innerWidth <= 850) toggle(false);
-    if (p === 2 && work?.runs.length) open(work.runs[0].id);
+    if (p === 4 && page !== 4) {
+      const ticket = requestId.current;
+      api(space)
+        .then((fresh: Workspace) => {
+          if (ticket === requestId.current)
+            setWork((current) =>
+              current && current === work ? { ...current, datasets: fresh.datasets } : current,
+            );
+        })
+        .catch((e) => setError(e.message));
+    }
+    if (p === 2) {
+      const showInbox = space !== "demo" || !work?.runs.length;
+      setInbox(showInbox);
+      if (!showInbox && work?.runs.length) open(work.runs[0].id);
+    }
   }
   // Refresh only report summaries. A background completion must not reset an asset editor.
   const savedIds = new Set(work?.runs.map((r) => r.id));
@@ -227,7 +269,12 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
     let active = true;
     api(space)
       .then((fresh: Workspace) => {
-        if (active) setWork((old) => (old ? { ...old, runs: fresh.runs } : old));
+        if (active)
+          setWork((old) =>
+            old
+              ? { ...old, runs: fresh.runs, ...(page === 4 ? {} : { datasets: fresh.datasets }) }
+              : old,
+          );
       })
       .catch((e) => {
         if (active) setError(e.message);
@@ -235,7 +282,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
     return () => {
       active = false;
     };
-  }, [space, missing, work]);
+  }, [space, missing, work, page]);
   const target = feed.list.find((j) => j.id === follow?.id);
   useEffect(() => {
     if (!follow || !target || !work) return;
@@ -345,33 +392,27 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
           </svg>
           EvalKit
         </div>
-        <div className="workspace">
-          <i>
-            <Layers3 size={17} />
-          </i>
-          <select aria-label="切换项目" value={space} onChange={(e) => change(e.target.value)}>
-            <option value="demo">示例项目</option>
-            <option value="local">本地项目</option>
-          </select>
-          <ChevronsUpDown size={15} />
-        </div>
+        <ProjectPicker space={space} change={change} onName={setProjectName} />
         <nav>
-          {nav.map(([label, Icon], i) => (
-            <div key={label}>
-              {(i === 0 || i === 3) && (
-                <div className="group">{i === 0 ? "工作台" : "资产管理"}</div>
-              )}
-              <button onClick={() => go(i)} className={(report ? 1 : page) === i ? "active" : ""}>
-                <Icon size={18} />
-                {label}
-                {i === 1 && activeCount > 0 && (
-                  <span aria-hidden className="queue-count">
-                    {activeCount}
-                  </span>
+          {[0, 1, 8, 2, 3, 4, 5, 6, 7].map((i) => {
+            const [label, Icon] = nav[i];
+            return (
+              <div key={label}>
+                {(i === 0 || i === 3) && (
+                  <div className="group">{i === 0 ? "工作台" : "资产管理"}</div>
                 )}
-              </button>
-            </div>
-          ))}
+                <button onClick={() => go(i)} className={(report ? 1 : page) === i ? "active" : ""}>
+                  <Icon size={18} />
+                  {label}
+                  {i === 1 && activeCount > 0 && (
+                    <span aria-hidden className="queue-count">
+                      {activeCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+            );
+          })}
         </nav>
         <div className="side-foot" title="本机 PostgreSQL 保存评测结果，RustFS 保存执行详情">
           <HardDrive size={16} />
@@ -388,7 +429,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
             <PanelLeft size={18} />
           </button>
           <span className="crumb">
-            {space === "demo" ? "示例项目" : "本地项目"} <ChevronRight size={14} />
+            {projectName} <ChevronRight size={14} />
           </span>
           {title}
           <button className="link manual" onClick={() => help(true)}>
@@ -441,6 +482,31 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
               {error} <button onClick={() => location.reload()}>重新加载</button>
             </div>
           )}
+          {work && page === 2 && (
+            <div className="run-when">
+              <button
+                aria-pressed={inbox}
+                onClick={() => {
+                  setInbox(true);
+                  setRun(undefined);
+                  requestId.current++;
+                  setLoading(false);
+                  setError("");
+                }}
+              >
+                采集轨迹
+              </button>
+              <button
+                aria-pressed={!inbox}
+                onClick={() => {
+                  setInbox(false);
+                  if (!run && work.runs.length) open(work.runs[0].id);
+                }}
+              >
+                实验轨迹
+              </button>
+            </div>
+          )}
           {work && !run && !comparison.length && page === 1 && (
             <>
               <ExperimentTabs
@@ -482,6 +548,8 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
               <Report
                 key={run.id}
                 run={run}
+                datasets={work.datasets}
+                submit={submit}
                 traces={page === 2}
                 list={work.runs}
                 read={read}
@@ -589,7 +657,13 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
                 compare={compare}
               />
             ) : page === 2 ? (
-              <Empty text="完成实验后即可查看执行轨迹" />
+              inbox ? (
+                <TraceInbox space={space} work={work} submit={submit} />
+              ) : (
+                <Empty text="完成实验后即可查看执行轨迹" />
+              )
+            ) : page === 8 ? (
+              <Lab space={space} work={work} />
             ) : page === 7 ? (
               <StorageManager space={space} open={open} />
             ) : page === 6 ? (
@@ -601,6 +675,7 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
             ) : page === 5 ? (
               <>
                 <Rubrics work={work} {...settings} />
+                <JudgePolicyPanel space={space} work={work} />
                 <section className="panel padded stack">
                   <h2>内置评分规则</h2>
                   <p>每条检查权重相同，所有检查通过才计为任务成功。失败原因按以下顺序取首项。</p>
@@ -654,6 +729,11 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
             <p>
               在模型连接中保存接口和 API Key。在 Agent 管理中新增版本并选择连接。可接入独立 HTTP
               Agent，或使用对话模型和提示词直接生成回答。实验也支持导入已有记录。
+            </p>
+            <h3>从执行轨迹建立回归集</h3>
+            <p>
+              用本地 SDK、CLI 或 OTLP/HTTP 上报到「执行轨迹 →
+              采集轨迹」。选择节点，点击「转为评测用例」并核对预期。可在「类型与收集设置」开启自动收集，或在报告中将失败项加入错题集。进入错题集，勾选需要长期复测的用例加入回归集。
             </p>
             <h3>维护评测用例</h3>
             <p>

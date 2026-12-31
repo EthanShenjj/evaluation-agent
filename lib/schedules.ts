@@ -14,7 +14,8 @@ import {
   type Plan,
   type ScheduleFeed,
 } from "./planning";
-import { project, storage, transaction, type Project } from "./storage";
+import { storage, transaction, type Project } from "./storage";
+import { pollProjects } from "./projects";
 
 const command = z.discriminatedUnion("type", [
   z
@@ -160,13 +161,13 @@ export async function scheduleCommand(p: Project, body: unknown, now = Date.now(
     const config: Config = {
       timing: a.timing,
       baseline: a.baseline,
-      request,
+      request: plan.request as typeof request,
       template: jobTemplate(plan, a.concurrency),
       policy: a.policy,
     };
     await transaction(async (db) => {
       const prior = a.id ? await lock(db, p, a.id, a.revision) : undefined;
-      if (a.baseline) await validateBaseline(db, p, a.id, request, a.baseline);
+      if (a.baseline) await validateBaseline(db, p, a.id, config, a.baseline);
       let hook: Buffer | null = null;
       if (a.policy.mode !== "off") {
         if (a.webhook) {
@@ -215,20 +216,6 @@ const runtime = globalThis as typeof globalThis & { evalkitPlans?: boolean };
 export function startPlans() {
   if (runtime.evalkitPlans) return;
   runtime.evalkitPlans = true;
-  for (const name of ["demo", "local"] as const) {
-    const p = project(name);
-    for (const handle of [fireDue, deliver]) {
-      async function tick() {
-        let delay = 2000;
-        try {
-          await handle(p);
-        } catch {
-          delay = 15000;
-          console.error("计划调度或通知暂不可用，请检查存储并运行 npm run storage:up", name);
-        }
-        setTimeout(tick, delay).unref();
-      }
-      void tick();
-    }
-  }
+  pollProjects(fireDue, 2000, "计划调度");
+  pollProjects(deliver, 2000, "通知投递");
 }

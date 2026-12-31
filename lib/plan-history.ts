@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { PoolClient } from "pg";
-import type { JobInfo, JobState } from "./experiments";
+import { conditionKey, type JobInfo, type JobState } from "./experiments";
 import type { Summary } from "./engine";
 import type { Plan } from "./planning";
 import { storage, type Project } from "./storage";
@@ -10,10 +10,11 @@ export async function validateBaseline(
   db: PoolClient,
   p: Project,
   id: string | undefined,
-  request: Plan["request"],
+  plan: Pick<Plan, "request" | "template">,
   base: Baseline,
 ) {
-  const a = request.data;
+  const a = plan.request.data;
+  if (!conditionKey(plan)) throw Error("同一基线需要使用相同的运行环境");
   if (base.limits.judge != null && !a.rubricId) throw Error("Judge 回退告警需选择评分标准");
   if (base.kind === "version") {
     if (!("agentIds" in a) || !a.agentIds.includes(base.agentId))
@@ -31,15 +32,9 @@ export async function validateBaseline(
     [p.id, id, base.reportId],
   );
   const r = row?.summary;
-  if (
-    !r ||
-    r.dataset.id !== a.datasetId ||
-    r.k !== a.k ||
-    r.mode !== a.mode ||
-    r.rubric?.id !== a.rubricId
-  )
+  if (!r || conditionKey(r) !== conditionKey(plan))
     throw Error(
-      "历史基线必须来自本计划已完成的轮次，且评测集版本、执行次数、执行方式与评分标准一致。请重新选择基线。",
+      "历史基线必须来自本计划已完成的轮次，且评测集版本、执行次数、执行方式、运行环境、评分标准与评审授权版本一致。请重新选择基线。",
     );
 }
 
@@ -85,7 +80,10 @@ export async function historyPage(
         mode: info.mode,
         k: r?.k,
         rubric: r?.rubric?.name,
-        condition: r && JSON.stringify([r.dataset.id, r.k, r.mode, r.rubric?.id]),
+        condition:
+          r && summaries.every((s) => conditionKey(r) === conditionKey(s))
+            ? conditionKey(r)
+            : undefined,
         results: summaries.map(point),
         comparison: info.comparison,
         baseline: info.baseline,

@@ -1,3 +1,4 @@
+import { versionLabel } from "./tracing";
 import { z } from "zod";
 import type { Summary } from "./engine";
 import type { JobState } from "./experiments";
@@ -31,7 +32,7 @@ export function point(r: Summary) {
   return {
     id: r.id,
     agentId: r.agent.id,
-    agent: r.agent.name + " " + r.agent.version,
+    agent: r.agent.name + " " + versionLabel(r.agent),
     pass: (s.passed * 100) / s.total,
     latency: s.ms / s.total,
     failed: s.total - s.passed,

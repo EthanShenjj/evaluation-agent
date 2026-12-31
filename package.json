@@ -11,8 +11,11 @@
     "storage:up": "node scripts/local.mjs && tsx scripts/storage.ts start",
     "storage:down": "node scripts/local.mjs down",
     "storage:migrate": "tsx scripts/storage.ts migrate",
+    "storage:backup": "tsx scripts/backup.ts",
+    "test:isolated": "node scripts/test-storage.mjs unit browser",
     "storage:verify": "tsx scripts/storage.ts verify",
-    "test:browser": "tsx tests/browser-runner.ts"
+    "sdk:build": "npm --prefix sdk/typescript run build",
+    "test:browser": "npm run sdk:build && tsx tests/browser-runner.ts"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
@@ -20,6 +23,7 @@
     "minio": "^8.0.7",
     "next": "^16.0.0",
     "pg": "^8.23.1",
+    "protobufjs": "^7.6.6",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "recharts": "^3.0.0",

@@ -1,3 +1,6 @@
+import { versionLabel } from "../lib/tracing";
+import { CollectCases, type CollectionProps } from "./collect-cases";
+import { TraceTree } from "./trace-tree";
 import { compatible } from "../lib/experiments";
 import { ExportExcel, RetryButton } from "./comparison";
 import { comparisons } from "../lib/engine";
@@ -6,7 +9,7 @@ import { Star, ArrowLeft, Download, Copy, GitCompareArrows } from "lucide-react"
 import type { ReportIndex, Run, Stats, Summary, Trial } from "../lib/engine";
 import { Empty, Modal, SearchBox, Select, download, pct, stamp, num, AgentName } from "./shared";
 
-type Props = {
+type Props = CollectionProps & {
   run: ReportIndex;
   list: Summary[];
   read: (id: string) => Promise<ReportIndex>;
@@ -164,6 +167,7 @@ function Inspect({
             </div>
           </>
         )}
+        {t.spans && <TraceTree spans={t.spans} />}
         <h3>工具调用 · {t.trace.length}</h3>
         {t.trace.map((step, i) => (
           <details key={i}>
@@ -260,8 +264,8 @@ function Compare({ base, run }: { base: ReportIndex; run: ReportIndex }) {
         <thead>
           <tr>
             <th>指标 / 用例通过次数</th>
-            <th>基线 · {base.agent.version}</th>
-            <th>当前 · {run.agent.version}</th>
+            <th>基线 · {versionLabel(base.agent)}</th>
+            <th>当前 · {versionLabel(run.agent)}</th>
           </tr>
         </thead>
         <tbody>
@@ -306,6 +310,8 @@ export function Report({
   read,
   full,
   fetchTrial,
+  datasets,
+  submit,
   traces,
   switchRun,
 }: Props) {
@@ -358,6 +364,10 @@ export function Report({
       active = false;
     };
   }, [compare, compareId, read]);
+  const failures = new Set(run.trials.filter((t) => !t.passed).map((t) => t.caseId));
+  const failedCases = run.dataset.cases
+    .filter((c) => failures.has(c.id))
+    .map((c) => ({ ...c, origin: { ...c.origin, runId: run.id } }));
   const rows = run.trials
     .map((t, i) => ({ t, i, c: run.dataset.cases[Math.floor(i / run.k)] }))
     .filter(
@@ -416,7 +426,7 @@ export function Report({
         <Select label="选择实验" value={run.id} onChange={switchRun!}>
           {list.map((r) => (
             <option value={r.id} key={r.id}>
-              {r.name} · {r.agent.name} · {r.agent.version} · {stamp(r.time)}
+              {r.name} · {r.agent.name} · {versionLabel(r.agent)} · {stamp(r.time)}
             </option>
           ))}
         </Select>
@@ -497,7 +507,7 @@ export function Report({
               <Select label="对比基线" value={compareId} onChange={choose}>
                 {choices.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {r.name} · {r.agent.name} · {r.agent.version} · {stamp(r.time)}
+                    {r.name} · {r.agent.name} · {versionLabel(r.agent)} · {stamp(r.time)}
                   </option>
                 ))}
               </Select>
@@ -515,6 +525,13 @@ export function Report({
       <section className="panel">
         <div className="panel-head">
           <h2>执行明细 · {rows.length}</h2>
+          <CollectCases
+            category="mistakes"
+            source={run.name}
+            items={failedCases}
+            datasets={datasets}
+            submit={submit}
+          />
           <div className="row">
             <SearchBox
               query={query}

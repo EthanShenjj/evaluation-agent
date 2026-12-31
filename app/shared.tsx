@@ -1,3 +1,4 @@
+import { versionLabel } from "../lib/tracing";
 import { useEffect, useRef, type ReactNode } from "react";
 import {
   ChevronDown,
@@ -120,7 +121,7 @@ export function AgentName({ agent }: { agent: Omit<Agent, "prompt"> }) {
       <i className={"agent" + i}>
         <Icon size={16} />
       </i>
-      {agent.name} <small>{agent.version}</small>
+      {agent.name} <small>{versionLabel(agent)}</small>
     </span>
   );
 }
@@ -161,7 +162,14 @@ export function RunTable({
                   <td onClick={(e) => e.stopPropagation()}>
                     <input
                       type="checkbox"
-                      aria-label={"选择 " + r.name + " " + r.agent.name + " " + r.agent.version}
+                      aria-label={
+                        "选择 " +
+                        r.name +
+                        " " +
+                        r.agent.name +
+                        " " +
+                        (r.agent.environment ? versionLabel(r.agent) : r.agent.version)
+                      }
                       checked={selection.selected.includes(r.id)}
                       disabled={selection.blocked(r)}
                       onChange={() => selection.toggle(r)}

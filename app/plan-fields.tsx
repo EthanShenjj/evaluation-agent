@@ -1,3 +1,4 @@
+import { versionLabel } from "../lib/tracing";
 import { useState } from "react";
 import type { Agent, Summary } from "../lib/engine";
 import { metrics, metricKeys, type Baseline, defaultLimits } from "../lib/regression";
@@ -301,14 +302,14 @@ export function BaselineFields({
           {agents.length > 1 &&
             agents.map((a) => (
               <option value={a.id} key={a.id}>
-                同轮 · {a.name} {a.version}
+                同轮 · {a.name} {versionLabel(a)}
               </option>
             ))}
           {pinned && (
             <option value={pinned}>
               固定报告 ·{" "}
               {report
-                ? report.agent.name + " " + report.agent.version + " · " + stamp(report.time)
+                ? report.agent.name + " " + versionLabel(report.agent) + " · " + stamp(report.time)
                 : "已选历史报告"}
             </option>
           )}

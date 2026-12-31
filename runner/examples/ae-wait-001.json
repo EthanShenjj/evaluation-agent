@@ -1,0 +1,42 @@
+{
+  "operation": "build",
+  "nodes": [
+    {
+      "id": "w",
+      "type": "time_control",
+      "config": {
+        "controlType": 1,
+        "timeUnit": "day",
+        "timeUnitNum": 3
+      }
+    },
+    {
+      "id": "j",
+      "type": "feature_judge"
+    },
+    {
+      "id": "a",
+      "type": "exit_flow"
+    },
+    {
+      "id": "b",
+      "type": "exit_flow"
+    }
+  ],
+  "edges": [
+    {
+      "source": "w",
+      "target": "j"
+    },
+    {
+      "source": "j",
+      "target": "a",
+      "sourceBranchId": "yes"
+    },
+    {
+      "source": "j",
+      "target": "b",
+      "sourceBranchId": "no"
+    }
+  ]
+}
