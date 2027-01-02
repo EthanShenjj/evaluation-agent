@@ -109,6 +109,7 @@ type List = {
   }[];
 };
 type Detail = {
+  traceId?: string;
   events: LabEvent[];
   spec: Specification;
   summary: LabSummary | null;
@@ -460,6 +461,10 @@ function Setup({
     [environment, env] = useState("builtin");
   const [assertions, setAssertions] = useState(json(cfg.session_profile?.expected ?? {}));
   const [folder, chooseFolder] = useState("");
+  const [operation, setOperation] = useState("--watch");
+  const [historyId, setHistoryId] = useState("");
+  const [days, setDays] = useState("7");
+  const [serviceStatus, setServiceStatus] = useState("");
   const [outputs, collectOutputs] = useState(true);
   const [copied, copyStatus] = useState("");
   const permitted =
@@ -470,19 +475,35 @@ function Setup({
     permitted && data.runners.some((r) => r.listening && r.capabilities?.method === "path");
   const valid = folder.startsWith("/") && folder !== "/" && !/[\r\n\0]/.test(folder);
   const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
-  const command =
+  const baseCommand =
     "python3 -m runner.workbuddy --url " +
     quote(location.origin) +
     " --space " +
     quote(space) +
     " --workspace " +
-    quote(valid ? folder : "/你的/WorkBuddy项目目录") +
+    quote(valid ? folder : "/你的/WorkBuddy项目目录");
+  const command =
+    baseCommand +
     (outputs ? "" : " --max-bytes 0") +
     (data.settings?.sessions ? " --sessions" : "") +
     (data.settings?.sessions && data.settings.ae_project && outputs
       ? " --verify-project " + quote(data.settings.ae_project)
       : "");
   const code = "python3 -m runner --url " + location.origin + " --space " + space;
+  const watcher = data.runners.some(
+    (r) => r.listening && r.capabilities?.method === "watch" && r.capabilities.sessions,
+  );
+  const ready = permitted && data.settings?.sessions;
+  const value =
+    operation === "--import-session" ? historyId.trim() : operation === "--import-days" ? days : "";
+  const validOption =
+    operation === "--import-session"
+      ? /^[a-f0-9]{32}$/.test(value)
+      : operation === "--import-days"
+        ? /^[1-9]\d{0,3}$/.test(value) && Number(value) <= 3650
+        : true;
+  const serviceCommand =
+    baseCommand + " --sessions " + operation + (validOption && value ? " " + value : "");
   return (
     <div className="lab-settings">
       <section className="panel padded stack lab-path">
@@ -583,6 +604,98 @@ function Setup({
           </div>
         </div>
       </section>
+      <section className="panel padded stack wb-service">
+        <div className="between">
+          <h2>会话 Trace 与后台采集</h2>
+          <b className={"lab-status " + (ready && watcher ? "pass" : "")}>
+            {ready && watcher ? "监听中" : ready ? "后台未连接" : "未授权会话"}
+          </b>
+        </div>
+        <p>
+          普通启动 WorkBuddy 也可记录会话。每个会话生成一条
+          Trace，任务结束后自动评分。运营任务只读查询会提取项目号、任务 ID、状态和计数，核对最终回复并识别重试。精确进程回执需要上方的 PATH 启动器。
+        </p>
+        <div className="lab-path-grid">
+          <div className="stack">
+            <Field title="采集操作">
+              <select
+                value={operation}
+                onChange={(e) => {
+                  setOperation(e.target.value);
+                  setServiceStatus("");
+                }}
+              >
+                <option value="--watch">在终端持续监听</option>
+                <option value="--install-agent">后台常驻 · 登录时启动</option>
+                <option value="--remove-agent">卸载后台服务</option>
+                <option value="--list-history">预览历史会话代号</option>
+                <option value="--import-session">按代号导入一个会话</option>
+                <option value="--import-days">按最近修改时间导入</option>
+              </select>
+            </Field>
+            {operation === "--import-session" && (
+              <Field title="会话代号">
+                <input
+                  value={historyId}
+                  placeholder="粘贴预览中的 32 位代号"
+                  onChange={(e) => setHistoryId(e.target.value)}
+                />
+              </Field>
+            )}
+            {operation === "--import-days" && (
+              <Field title="最近修改天数">
+                <input
+                  value={days}
+                  type="number"
+                  min="1"
+                  max="3650"
+                  onChange={(e) => setDays(e.target.value)}
+                />
+              </Field>
+            )}
+            <small>
+              {operation === "--install-agent"
+                ? "在 macOS 当前用户下安装 LaunchAgent。配对令牌保存在仅本人可读的本地文件中。"
+                : operation === "--remove-agent"
+                  ? "停止当前工作目录的登录服务并移除本地令牌，保留历史记录。"
+                  : operation === "--watch"
+                    ? "首次启动从文件末尾开始，按 Ctrl+C 停止。只监听授权工作目录及其子目录。"
+                    : operation === "--list-history"
+                      ? "仅列出该工作区的会话代号和文件修改时间，不上传正文。"
+                      : "导入所选完整会话，包含用户消息和回复。不会执行历史命令。重复导入请用同一配对和本地状态目录。"}
+            </small>
+          </div>
+          <div className="stack">
+            <pre>
+              {!valid
+                ? "请先填写上方的 WorkBuddy 工作目录"
+                : !validOption
+                  ? "请检查会话代号或天数"
+                  : serviceCommand}
+            </pre>
+            <div className="row">
+              <button
+                disabled={!valid || !validOption || (!ready && operation !== "--remove-agent")}
+                onClick={() =>
+                  act(async () => {
+                    await navigator.clipboard.writeText(serviceCommand);
+                    setServiceStatus("已复制，请在仓库根目录执行");
+                  })
+                }
+              >
+                <Copy size={14} />
+                复制操作命令
+              </button>
+              <small role="status">{serviceStatus}</small>
+            </div>
+            <small>
+              {ready
+                ? "请在终端输入同一项目配对令牌。关闭会话授权可暂停采集。"
+                : "请在被动观测中授权 WorkBuddy、ae-cli 和会话监听。"}
+            </small>
+          </div>
+        </div>
+      </section>
       <section className="panel padded stack">
         <h2>配对本机执行器</h2>
         <p>项目 {space} · 在仓库根目录运行。令牌仅在创建后展示一次。</p>
@@ -629,6 +742,8 @@ function Setup({
               <b>{r.label}</b>
               <small>
                 {r.seen ? time(r.seen) + " · " + r.capabilities?.hosts.join(" / ") : "尚未连接"}
+                {r.capabilities?.method === "watch" &&
+                  (r.listening && ready ? " · 后台监听中" : " · 后台已暂停")}
                 {r.capabilities?.method === "path" &&
                   " " +
                     r.capabilities.version +
@@ -978,12 +1093,17 @@ function DetailView({
           </button>
         </div>
       </div>
+      {spec.session && info.traceId && (
+        <a className="link violet" href={`?space=${space}&trace=${info.traceId}`}>
+          查看会话 Trace · {info.traceId.slice(0, 12)}
+        </a>
+      )}
       {spec.session && <SessionDetail spec={spec} events={events} g={g} />}
       <div className="lab-hint">
         {selected?.scenario?.prompt ??
           spec.scenario?.prompt ??
           (spec.session
-            ? "任务结果依据已确认的业务预期。过程分综合命令检查和已配置的 Skill 预期。"
+            ? "执行检查核对回复和工具状态，过程分衡量命令和 Skill 的使用情况。业务结果依据已确认的预期与证据。"
             : g?.cli
               ? "仅核验本次 CLI 调用，未采集完整对话。需要判断业务结果时，请补齐预期和核验证据。"
               : "此历史记录尚未标注业务预期")}
@@ -1426,10 +1546,18 @@ function History({ space, act, open }: { space: string; act: Action; open: (id: 
   );
 }
 
-export function Lab({ space, work }: { space: string; work: Workspace }) {
+export function Lab({
+  space,
+  work,
+  entry,
+}: {
+  space: string;
+  work: Workspace;
+  entry?: { session: string; task: string };
+}) {
   const [data, set] = useState<List>(),
-    [tab, select] = useState(0),
-    [task, open] = useState(""),
+    [tab, select] = useState(entry?.session ? 4 : 0),
+    [task, open] = useState(entry?.task ?? ""),
     [launch, show] = useState(false),
     [seed, copy] = useState<LabCase>();
   const [filter, change] = useState(""),
@@ -1767,6 +1895,7 @@ export function Lab({ space, work }: { space: string; work: Workspace }) {
       )}
       {tab === 4 && (
         <SessionList
+          initialSession={entry?.session}
           key={space}
           space={space}
           request={request}

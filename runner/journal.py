@@ -71,6 +71,17 @@ class Journal:
             self.url, "/api/lab?space=" + self.space, body, token=self.token, timeout=self.timeout
         )
 
+    def known(self, task, event):
+        # Replay reconstructs parent relationships locally, never replacing a delivered fact.
+        with self.db() as db:
+            return (
+                db.execute(
+                    "SELECT 1 FROM queue WHERE task=? AND event=? AND disposition IN ('queued','sent')",
+                    (task, event),
+                ).fetchone()
+                is not None
+            )
+
     def begin(self, task):
         # A duplicate claim or stale lease can never dispatch the same task twice.
         with self.db() as db:
@@ -115,15 +126,29 @@ class Journal:
                 environment=task["environment"],
                 events=[event],
             )
-            message.update({k: task[k] for k in ("target", "skill", "cohort","session") if k in task})
+            message.update(
+                {
+                    k: task[k]
+                    for k in ("target", "skill", "cohort", "session", "sessionEpoch")
+                    if k in task
+                }
+            )
         else:
             message = dict(type="events", id=tid, lease=task["lease"], events=[event])
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             digest = fingerprint(message)
             row = db.execute(
-                "SELECT hash FROM queue WHERE task=? AND event=?", (tid, event["eventId"])
+                "SELECT hash,disposition FROM queue WHERE task=? AND event=?",
+                (tid, event["eventId"]),
             ).fetchone()
+            if row and row["disposition"] == "denied" and message.get("sessionEpoch"):
+                # Only a freshly read event can fill a rejected row. Never replay its old payload.
+                db.execute(
+                    "UPDATE queue SET message=?,hash=?,disposition='queued' WHERE task=? AND event=?",
+                    (encode(message), digest, tid, event["eventId"]),
+                )
+                return True
             if row:
                 if row[0] != digest:
                     raise ValueError("event id conflict")
@@ -164,7 +189,8 @@ class Journal:
                     chunk = item.pop("events")
                     if item != header or size + len(row["message"]) > 3 * 1024**2:
                         break
-                    seqs.append((row["seq"],))
+                    # Another process can replace a denied row during this HTTP request.
+                    seqs.append((row["seq"], row["hash"]))
                     events.extend(chunk)
                     size += len(row["message"])
                 try:
@@ -176,14 +202,19 @@ class Journal:
                     if err.status not in (409, 410, 413, 422) and not denied_observation:
                         raise
                     # Quarantine permanently rejected messages. Keep only event IDs and hashes.
+                    state = "denied" if denied_observation and header.get("session") else "rejected"
                     with self.db() as db:
                         db.executemany(
-                            "UPDATE queue SET disposition='rejected',message=NULL WHERE seq=?", seqs
+                            "UPDATE queue SET disposition=?,message=NULL "
+                            "WHERE seq=? AND hash=? AND disposition='queued'",
+                            [(state, seq, digest) for seq, digest in seqs],
                         )
                     if denied_observation:
                         continue
                     raise
                 with self.db() as db:
                     db.executemany(
-                        "UPDATE queue SET disposition='sent',message=NULL WHERE seq=?", seqs
+                        "UPDATE queue SET disposition='sent',message=NULL "
+                        "WHERE seq=? AND hash=? AND disposition='queued'",
+                        seqs,
                     )

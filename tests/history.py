@@ -1,5 +1,5 @@
 """Create a local two-version regression, pin its baseline and verify the next run."""
-import json, os, sys, time
+import json, os, sys
 from threading import Thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from playwright.sync_api import sync_playwright, expect

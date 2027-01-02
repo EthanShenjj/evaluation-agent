@@ -25,8 +25,8 @@ async function verifySchema() {
   const required: Record<string, string[]> = {
     ek_spaces: ["policy", "redaction_salt"],
     ek_projects: ["namespace", "name", "seq"],
-    ek_traces: ["updated", "spans", "archive_key", "archive_bytes"],
-    ek_lab_settings: ["observe", "hosts", "tools"],
+    ek_traces: ["updated", "spans", "archive_key", "archive_bytes", "session_key"],
+    ek_lab_settings: ["observe", "hosts", "tools", "sessions", "session_epoch"],
     ek_lab_runners: ["token_hash", "capabilities"],
     ek_lab_tasks: ["spec", "policy", "ended", "summary", "pinned"],
     ek_lab_events: ["object_key", "bytes", "raw_bytes", "sha", "event_hashes", "archived"],
@@ -179,7 +179,12 @@ async function verify(p: Project, original: ReturnType<typeof legacy>) {
 async function main() {
   const op = process.argv[2];
   if (!["start", "verify", "migrate"].includes(op)) throw Error("请选择 start、migrate 或 verify");
-  if (op !== "verify") await install();
+  if (op !== "verify") {
+    await install();
+    const { backfillSessions } = await import("../lib/session-trace");
+    const count = await backfillSessions();
+    if (count) console.log("已补建会话 Trace", count);
+  }
   else await verifySchema();
   const names = op === "verify" ? (await listProjects()).map((p) => p.space) : ["demo", "local"];
   for (const name of names) {

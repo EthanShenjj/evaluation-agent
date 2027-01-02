@@ -6,8 +6,8 @@ import { graphError, summarizeTrace, type Span, type TraceSummary } from "./trac
 
 export class TraceError extends Error {}
 
-type StoredTrace = { spans: Span[]; archive_key: string | null; summary: TraceSummary };
-async function readSpans(space: string, id: string, row: StoredTrace) {
+export type StoredTrace = { spans: Span[]; archive_key: string | null; summary: TraceSummary; session_key?: string | null };
+export async function readSpans(space: string, id: string, row: StoredTrace) {
   if (!row.archive_key) return row.spans;
   if (!row.archive_key.startsWith(space + "/inbox/" + id + "/")) throw Error("归档路径无效");
   const spans = await readCompressed<Span[]>(row.archive_key);
@@ -35,9 +35,10 @@ export async function ingest(space: string, batch: Span[]) {
     for (const id of [...groups.keys()].sort()) {
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [space + ":" + id]);
       const { rows: [row] } = await db.query<StoredTrace>(
-        "SELECT spans,summary,archive_key FROM ek_traces WHERE space=$1 AND id=$2 FOR UPDATE",
+        "SELECT spans,summary,archive_key,session_key FROM ek_traces WHERE space=$1 AND id=$2 FOR UPDATE",
         [space, id],
       );
+      if (row?.session_key) throw new TraceError("会话轨迹由评测事件维护，不能追加外部节点");
       const prior = row ? await readSpans(space, id, row) : [];
       const nodes = new Map(prior.map((s) => [s.spanId, sanitized(s, space, salt)]));
       for (const s of groups.get(id)!) {
@@ -76,11 +77,11 @@ export async function queryTraces(space: string, params: URLSearchParams) {
   if (id) {
     return transaction(async (client) => {
       const { rows: [row] } = await client.query<StoredTrace>(
-        "SELECT summary,spans,archive_key FROM ek_traces WHERE space=$1 AND id=$2 FOR SHARE",
+        "SELECT summary,spans,archive_key,session_key FROM ek_traces WHERE space=$1 AND id=$2 FOR SHARE",
         [space, id],
       );
       if (!row) return;
-      return { summary: row.summary, spans: await readSpans(space, id, row) };
+      return { summary: row.summary, spans: await readSpans(space, id, row), session: row.session_key ?? undefined };
     });
   }
   const offset = Number(params.get("offset") ?? 0);

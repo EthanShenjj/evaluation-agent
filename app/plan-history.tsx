@@ -53,7 +53,6 @@ function Trend({ rows, fixed }: { rows: HistoryRow[]; fixed?: Summary }) {
   const agents = [
     ...new Map(rounds.flatMap((r) => r.results.map((v) => [v.agentId, v.agent] as const))),
   ];
-  const m = metrics[metric];
   const reference = fixed && conditionKey(fixed) === condition ? point(fixed)[metric] : null;
   const series = rounds.map((row) => ({
     id: row.id,

@@ -25,21 +25,23 @@ type Task = {
   created: string;
   summary: LabSummary | null;
 };
-type Page = { items: (Task | Session)[]; more: boolean };
+type Page = { items: (Task | Session)[]; more: boolean; traceId?: string };
 const format = (date: string) => new Date(date).toLocaleString("zh-CN", { hour12: false });
 
 export function SessionList({
+  initialSession,
   space,
   open,
   setup,
   request,
 }: {
+  initialSession?: string;
   space: string;
   open: (id: string) => void;
   setup: () => void;
   request: (space: string, body: undefined, q: string) => Promise<Page>;
 }) {
-  const [sid, select] = useState("");
+  const [sid, select] = useState(initialSession ?? "");
   const [query, search] = useState("");
   const [offset, move] = useState(0);
   const [data, set] = useState<Page>();
@@ -96,6 +98,11 @@ export function SessionList({
             <MessagesSquare size={19} />
           )}
           <h2>{sid ? "会话 " + sid.slice(0, 10) : "会话评测"}</h2>
+          {sid && data?.traceId && (
+            <a className="link violet" href={`?space=${space}&trace=${data.traceId}`}>
+              查看会话 Trace
+            </a>
+          )}
         </div>
         {!sid && (
           <div className="row">
@@ -126,7 +133,7 @@ export function SessionList({
           text={
             query
               ? "没有匹配的会话"
-              : "暂无会话。先在采集设置中授权会话监听，再用启动器打开 WorkBuddy。"
+              : "暂无会话。请在采集设置中授权监听，启动后台服务或导入历史会话。"
           }
         />
       ) : (
@@ -180,7 +187,7 @@ export function SessionList({
                   </small>
                 </span>
                 <span>
-                  {s?.turns ?? "—"} 轮对话 · {s?.linked ?? 0} 次调用
+                  {s?.turns ?? "—"} 轮对话 · {s?.shells ?? 0} 次终端调用
                   <small>{s?.skills.map((x) => x.name).join("、") || "未观察到 Skill"}</small>
                 </span>
                 <span>
@@ -235,6 +242,9 @@ export function SessionDetail({
           {g && (
             <>
               <span className={"lab-status " + g.verdict}>结果{labels[g.verdict]}</span>
+              {s?.execution && (
+                <span className={"lab-status " + s.execution}>执行检查{labels[s.execution]}</span>
+              )}
               <b>过程分 {g.process ?? "—"}</b>
               {g.recovered && <small>已自主纠错</small>}
             </>
@@ -262,6 +272,24 @@ export function SessionDetail({
               终端调用 {s.shells} · 缺回执 {s.unlinked}
             </small>
           </span>
+        </div>
+      )}
+      {s?.business && (
+        <div className="lab-event stack">
+          <h3>业务结果自动核对 · AE 项目 {s.business.project}</h3>
+          <small>
+            按 WorkBuddy
+            记录的只读查询返回值核对最终回复。仅判定列出的字段，不代表另行回查过业务系统。
+          </small>
+          {s.business.checks.map((check, i) => (
+            <div className="row" key={i}>
+              <b>{check.label}</b>
+              <span>预期 {check.expected}</span>
+              <span>实际 {check.actual}</span>
+              <span className={"lab-status " + check.status}>{labels[check.status]}</span>
+            </div>
+          ))}
+          {!!s.evidenceNotes?.length && <small>采集说明 · {s.evidenceNotes.join(" · ")}</small>}
         </div>
       )}
       {events
@@ -300,6 +328,21 @@ export function SessionDetail({
       </div>
       <div>
         <h3>CLI 执行明细</h3>
+        {!!s?.hostChecks?.length && (
+          <div className="lab-event stack">
+            <b>WorkBuddy 终端记录</b>
+            <small>
+              终端记录与 PATH 进程回执分开统计。失败尝试保留扣分，成功查看帮助不参与过程计分。
+            </small>
+            {s.hostChecks.map((c, i) => (
+              <div key={i}>
+                第 {i + 1} 次 · {c.command} · 退出码 {c.exitCode ?? "未知"} · {labels[c.status]}
+                {c.retry && <b> · 第 {c.retry} 次调用已纠正</b>}
+                {c.help && " · 查看帮助"}
+              </div>
+            ))}
+          </div>
+        )}
         {calls.length === 0 && <small>未取得可精确关联的 CLI 回执</small>}
         {calls.map((e) => {
           const grade = assessAeCli([e]);

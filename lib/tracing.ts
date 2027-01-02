@@ -88,6 +88,9 @@ export function summarizeTrace(spans: Span[]) {
     startTime: Math.min(...spans.map((s) => s.startTime)),
     endTime: Math.max(...spans.map((s) => s.endTime)),
     failed: spans.some((s) => s.status === "error" || !!s.error),
+    ...(root.attributes?.usageAvailable === false && root.attributes?.session
+      ? { usageMissing: true, pending: root.status === "unset" }
+      : {}),
     count: spans.length,
     tokens: spans.reduce((n, s) => n + (s.tokens ?? 0), 0),
     cost: spans.reduce((n, s) => n + (s.cost ?? 0), 0),

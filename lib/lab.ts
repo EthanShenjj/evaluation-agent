@@ -1,4 +1,5 @@
 import { sessionScore } from "./lab-session";
+import { rebuildSession, sessionTraceId, updateSessionTrace } from "./session-trace";
 import { assessAeCli } from "./ae-cli";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -44,6 +45,7 @@ const batchSchema = z.object({
 const eventsSchema = z.array(labEvent).min(1).max(1000);
 const taskColumns = "id,batch,slot,spec,state,created,ended,summary,pinned,runner";
 const rules = "business-v1";
+const sessionRules = "session-v3";
 const hash = (v: unknown) => digest(JSON.stringify(v));
 const random = () => randomBytes(32).toString("hex");
 export class AccessDenied extends Error {}
@@ -70,7 +72,10 @@ export async function labRead(p: Project, query: URLSearchParams) {
       const selected = revision ? rows.find((v) => String(v.revision) === revision) : rows[0];
       if (revision && !selected) throw Error("评分版本不存在");
       const data = await readEvents(client, s, task, revision ? selected.through : undefined);
-      return { ...data, spec: t.spec, summary: t.summary, state: t.state, scores: rows };
+      const traceId = t.spec.session && sessionTraceId(s, t.spec.host, t.spec.session);
+      const spec: Specification = revision ? { ...t.spec, scenario: selected.scenario } : t.spec;
+      const summary: LabRow["summary"] = revision ? selected.result.summary : t.summary;
+      return { ...data, traceId, spec, summary, state: t.state, scores: rows };
     });
   const offset = z.coerce
     .number()
@@ -96,14 +101,23 @@ export async function labRead(p: Project, query: URLSearchParams) {
        (SELECT spec->>'session' ${matching}) GROUP BY 1,2 ORDER BY latest DESC,session LIMIT 31 OFFSET $3`,
         [s, q, offset],
       );
-      return { items: rows.slice(0, 30), more: rows.length > 30 };
+      return {
+        items: rows
+          .slice(0, 30)
+          .map((r) => ({ ...r, traceId: sessionTraceId(s, r.host, r.session) })),
+        more: rows.length > 30,
+      };
     }
     const { rows } = await db.query(
       `SELECT id,created,state,summary,spec->>'version' AS version,spec->>'host' AS host
       FROM ek_lab_tasks WHERE space=$1 AND spec ? 'session' AND spec->>'session'=$2 ORDER BY created,id LIMIT 31 OFFSET $3`,
       [s, id.parse(session), offset],
     );
-    return { items: rows.slice(0, 30), more: rows.length > 30 };
+    return {
+      items: rows.slice(0, 30),
+      more: rows.length > 30,
+      traceId: rows.length ? sessionTraceId(s, rows[0].host, session) : undefined,
+    };
   }
   const q = query.get("q") || "",
     filter = query.get("mode") || "";
@@ -399,7 +413,7 @@ async function score(
       revision,
       {
         summary,
-        rules,
+        rules: t.spec.session ? sessionRules : rules,
         advanced: requested ? "queued" : "disabled",
         policyRevision: t.policy?.revision ?? 0,
       },
@@ -412,6 +426,7 @@ async function score(
  state=CASE WHEN state='cancelled' THEN state ELSE 'done' END WHERE space=$1 AND id=$2`,
     [p.id, t.id, summary],
   );
+  if (t.spec.session) await updateSessionTrace(db, p.id, { ...t, summary }, events);
   await publishGate(db, p.id, t);
   if (scenario && requested) {
     // Clarification ends are intermediate. Only the task-level coverage may enable a judge.
@@ -451,6 +466,10 @@ async function accept(
 ) {
   const n = await appendEvents(db, p.id, t.id, events);
   if (n && (t.ended || events.some((e) => e.kind === "end"))) return score(db, p, t);
+  if (n && t.spec.session) {
+    const saved = await readEvents(db, p.id, t.id);
+    await updateSessionTrace(db, p.id, t, saved.events);
+  }
 }
 async function authorize(p: Project, auth: string | null) {
   if (!auth?.startsWith("Bearer ")) throw new AccessDenied();
@@ -465,6 +484,7 @@ async function authorize(p: Project, auth: string | null) {
 }
 const observeSchema = z.object({
   observationId: short,
+  sessionEpoch: z.string().uuid().optional(),
   session: z
     .string()
     .regex(/^[a-f0-9]{32}$/)
@@ -488,6 +508,7 @@ async function observe(p: Project, runner: string, input: unknown, salt: string)
       !settings.hosts.includes(a.host) ||
       (a.session &&
         (!settings.sessions ||
+          a.sessionEpoch !== settings.session_epoch ||
           a.host !== "workbuddy" ||
           !settings.tools.includes("ae-cli") ||
           a.environment !== "enterprise" ||
@@ -538,7 +559,7 @@ async function observe(p: Project, runner: string, input: unknown, salt: string)
       ...(a.session ? { session: a.session, sessionProfile: settings.session_profile } : {}),
       target: a.session ? settings.ae_project || undefined : redact(a.target, key, salt),
       cohort: redact(a.cohort, key, salt),
-      rules,
+      rules: a.session ? sessionRules : rules,
     };
     await db.query(
       "INSERT INTO ek_lab_tasks(space,id,batch,slot,spec,state,runner) VALUES($1,$2,$2,0,$3,'observing',$4) ON CONFLICT DO NOTHING",
@@ -672,6 +693,7 @@ export async function labCommand(
           session: z.string().regex(/^[a-f0-9]{32}$/),
           version: short,
           state: z.enum(["active", "stopped"]),
+          method: z.enum(["path", "watch"]).default("path"),
           sessions: z.boolean().default(false),
           links: z.int().nonnegative().default(0),
           gaps: z.int().nonnegative().default(0),
@@ -681,7 +703,6 @@ export async function labCommand(
         ...status,
         version: redact(status.version, s, salt),
         hosts: ["workbuddy"],
-        method: "path",
         tools: ["ae-cli"],
       };
       const r = await db.query(
@@ -698,7 +719,7 @@ export async function labCommand(
       return (
         (
           await db.query(
-            "SELECT observe,hosts,tools,sessions,ae_project,session_profile FROM ek_lab_settings WHERE space=$1",
+            "SELECT observe,hosts,tools,sessions,ae_project,session_profile,session_epoch FROM ek_lab_settings WHERE space=$1",
             [s],
           )
         ).rows[0] ?? { observe: false, hosts: [], tools: [] }
@@ -726,6 +747,13 @@ export async function labCommand(
   if (auth) throw new AccessDenied();
   const input = redact(b, s, salt);
   switch (b.type) {
+    case "rebuildSession": {
+      const sid = z
+        .string()
+        .regex(/^[a-f0-9]{32}$/)
+        .parse(b.session);
+      return { traceId: await rebuildSession(s, labHost.parse(b.host), sid) };
+    }
     case "pair": {
       const token = random(),
         key = randomUUID();
@@ -776,7 +804,8 @@ export async function labCommand(
         a.sessions && a.observe && a.hosts.includes("workbuddy") && a.tools.includes("ae-cli");
       await db.query(
         `INSERT INTO ek_lab_settings(space,observe,hosts,tools,sessions,ae_project,session_profile) VALUES($1,$2,$3,$4,$5,$6,$7)
-    ON CONFLICT(space) DO UPDATE SET observe=excluded.observe,hosts=excluded.hosts,tools=excluded.tools,sessions=excluded.sessions,ae_project=excluded.ae_project,session_profile=excluded.session_profile`,
+    ON CONFLICT(space) DO UPDATE SET observe=excluded.observe,hosts=excluded.hosts,tools=excluded.tools,sessions=excluded.sessions,ae_project=excluded.ae_project,session_profile=excluded.session_profile,
+    session_epoch=CASE WHEN ek_lab_settings.sessions IS DISTINCT FROM excluded.sessions OR ek_lab_settings.ae_project IS DISTINCT FROM excluded.ae_project THEN gen_random_uuid() ELSE ek_lab_settings.session_epoch END`,
         [
           s,
           a.observe,

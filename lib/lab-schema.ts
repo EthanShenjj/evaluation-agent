@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS ek_lab_settings (
  hosts text[] NOT NULL DEFAULT '{}', tools text[] NOT NULL DEFAULT '{}'
 );
 ALTER TABLE ek_lab_settings ADD COLUMN IF NOT EXISTS sessions boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS session_epoch uuid NOT NULL DEFAULT gen_random_uuid(),
  ADD COLUMN IF NOT EXISTS ae_project text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS session_profile jsonb NOT NULL DEFAULT '{}';
 CREATE TABLE IF NOT EXISTS ek_lab_runners (

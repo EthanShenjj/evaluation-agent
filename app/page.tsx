@@ -16,7 +16,6 @@ import {
   Plus,
   ScanLine,
   Box,
-  Download,
   HardDrive,
   Cable,
 } from "lucide-react";
@@ -144,7 +143,7 @@ function Agents({ work }: { work: Workspace }) {
 export default function Page() {
   const [space, setSpace] = useState("");
   useEffect(() => {
-    const saved = localStorage.getItem("evalkit");
+    const saved = new URLSearchParams(location.search).get("space") || localStorage.getItem("evalkit");
     setSpace(saved && /^(?:local|p-[a-f0-9-]{36})$/.test(saved) ? saved : "demo");
   }, []);
   return space ? (
@@ -152,6 +151,8 @@ export default function Page() {
       key={space}
       space={space}
       change={(s) => {
+        if (new URLSearchParams(location.search).has("space"))
+          window.history.replaceState(null, "", "?space=" + encodeURIComponent(s));
         localStorage.setItem("evalkit", s);
         setSpace(s);
       }}
@@ -159,11 +160,20 @@ export default function Page() {
   ) : null;
 }
 function App({ space, change }: { space: string; change: (s: string) => void }) {
+  const [entry] = useState(() => {
+    const params = new URLSearchParams(location.search);
+    const get = (key: string, length: number) => {
+      const value = params.get(key) || "";
+      return params.get("space") === space && value.length === length && /^[a-f0-9]+$/.test(value) ? value : "";
+    };
+    return { trace: get("trace",32), session: get("session",32), task: get("task",64) };
+  });
+  const [landing, setLanding] = useState(true);
   const [projectName, setProjectName] = useState("");
   const [work, setWork] = useState<Workspace>(),
-    [page, setPage] = useState(0),
+    [page, setPage] = useState(entry.trace ? 2 : entry.session ? 8 : 0),
     [days, setDays] = useState(7);
-  const [inbox, setInbox] = useState(space !== "demo");
+  const [inbox, setInbox] = useState(!!entry.trace || space !== "demo");
   const [comparison, setComparison] = useState<ReportIndex[]>([]);
   const [retry, setRetry] = useState<ReportIndex>();
   const [tab, setTab] = useState<ExperimentTab>("runs");
@@ -230,6 +240,8 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
     }
   }
   function go(p: number) {
+    setLanding(false);
+    if (entry.trace || entry.session) window.history.replaceState(null, "", "?space=" + space);
     setHistoryId(undefined);
     setTab("runs");
     watch(undefined);
@@ -658,12 +670,12 @@ function App({ space, change }: { space: string; change: (s: string) => void }) 
               />
             ) : page === 2 ? (
               inbox ? (
-                <TraceInbox space={space} work={work} submit={submit} />
+                <TraceInbox space={space} work={work} submit={submit} initialTrace={landing ? entry.trace : ""} />
               ) : (
                 <Empty text="完成实验后即可查看执行轨迹" />
               )
             ) : page === 8 ? (
-              <Lab space={space} work={work} />
+              <Lab space={space} work={work} entry={landing ? entry : undefined} />
             ) : page === 7 ? (
               <StorageManager space={space} open={open} />
             ) : page === 6 ? (

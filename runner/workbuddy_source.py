@@ -1,4 +1,4 @@
-"""Read only new records in a permitted WorkBuddy workspace. No history import."""
+"""Read scoped WorkBuddy records. History is explicit and never executes tool calls."""
 
 import json
 import os
@@ -9,6 +9,7 @@ import shlex
 import hmac
 import hashlib
 
+from .ae_task import query_scope, task_facts
 from .common import now, encode
 from .sessions import Record, valid_id
 
@@ -34,9 +35,9 @@ def signature(key, argv):
     return hmac.new(key.encode(), encode(argv), hashlib.sha256).hexdigest()
 
 
-def signatures(command, key):
+def literal_calls(command):
     """Match literal simple calls only. Never expand variables or run shell text."""
-    if not key or len(command) > 65536:
+    if len(command) > 65536:
         return ()
     # Common terminal wrappers merge stderr into stdout. This redirection is
     # stripped only at command boundaries, never inside an argument.
@@ -53,11 +54,55 @@ def signatures(command, key):
             while parts and re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*=", parts[0]):
                 parts = parts[1:]
             if parts and parts[0] == "ae-cli":
-                found.append(signature(key, parts[1:]))
+                found.append(parts[1:])
             parts = []
     except ValueError:
         return ()
     return tuple(found)
+
+
+def signatures(command, key):
+    return tuple(signature(key, argv) for argv in literal_calls(command)) if key else ()
+
+
+def command_label(argv):
+    # Never upload arbitrary terminal text, option values, credentials or shell expansions.
+    words = ["ae-cli"]
+    for arg in argv:
+        if arg == "--no-update-check":
+            continue
+        if arg in ("--version", "--help", "--validate", "--dry-run"):
+            words.append(arg)
+            break
+        if len(words) >= 4 or not re.fullmatch("[a-z][a-z0-9-]{0,39}", arg):
+            break
+        if arg in ("login", "auth", "config", "logout", "token", "credentials"):
+            break
+        words.append(arg)
+    return " ".join(words)
+
+
+def shell_evidence(row, raw):
+    # Only record the status envelope. A shell result is not a process receipt.
+    out = {}
+    code = raw.get("exitCode")
+    if type(code) is int:
+        out["shellExitCode"] = code
+    if raw.get("stdoutBytesTruncated") or raw.get("interrupted") or raw.get("sandboxDenied"):
+        return out
+    output = row.get("output")
+    text = output.get("text") if isinstance(output, dict) else ""
+    if not isinstance(text, str) or len(text) > 65536 or not text.startswith("Stdout: "):
+        return out
+    try:
+        value = json.loads(text[8:].partition("\nStderr:")[0].strip())
+    except (ValueError, RecursionError):
+        return out
+    if isinstance(value, dict) and type(value.get("ok")) is bool:
+        out["reportedOk"] = value["ok"]
+        if code == 0 and (facts := task_facts(value)):
+            out["facts"] = facts
+    return out
 
 
 def parse(row, workspace, session, key=""):
@@ -107,9 +152,18 @@ def parse(row, workspace, session, key=""):
         if kind == "function_call_result":
             rec.kind = "result"
             rec.name = name if isinstance(name, str) else ""
+            tool = provider.get("toolResult")
+            tool = tool if isinstance(tool, dict) else {}
+            raw = tool.get("rawResponse")
+            raw = raw if isinstance(raw, dict) else {}
+            rec.evidence = shell_evidence(row, raw)
             if (
                 row.get("isError")
                 or row.get("is_error")
+                or tool.get("error")
+                or raw.get("sandboxDenied")
+                or raw.get("interrupted")
+                or rec.evidence.get("shellExitCode", 0) != 0
                 or status in ("failed", "error", "cancelled", "aborted")
             ):
                 rec.ok = False
@@ -134,9 +188,13 @@ def parse(row, workspace, session, key=""):
             rec.name = name
             command = args.get("command")
             if isinstance(command, str):
-                # Retain only the expected invocation count. Actual argv comes from PATH.
-                rec.signatures = signatures(command, key)
+                # Retain a bounded read-only target, never the command or arbitrary options.
+                calls = literal_calls(command)
+                rec.signatures = tuple(signature(key, argv) for argv in calls) if key else ()
+                rec.commands = tuple(command_label(argv) for argv in calls[:32])
                 rec.expected = len(re.findall(r"(?<![\w.-])ae-cli(?=[\s'\";|&)]|$)", command))
+                if rec.expected == 1 and len(calls) == 1 and (scope := query_scope(command)):
+                    rec.evidence["query"] = scope
         elif name == "AskUserQuestion":
             rec.kind = "question"
     # Unknown records (including reasoning) only connect parent IDs.
@@ -146,11 +204,14 @@ def parse(row, workspace, session, key=""):
 class WorkBuddySource:
     host = "workbuddy"
 
-    def __init__(self, workspace, root=None, key=""):
+    def __init__(self, workspace, root=None, key="", *, history=None, since=None, baseline=None):
         self.key = key
         self.workspace = Path(workspace).resolve()
         self.root = (root or Path.home() / ".workbuddy" / "projects").expanduser().resolve()
         self.prefix = str(self.workspace).strip("/").replace("/", "-")
+        self.history = history
+        self.since = since
+        self.baseline = baseline or {}
         self.reset()
 
     def paths(self):
@@ -166,8 +227,13 @@ class WorkBuddySource:
                     yield path
 
     def reset(self):
-        self.start = now()
+        self.start = now() if self.history is None else 0
         self.offsets = {}
+        if self.since is not None:
+            self.start = self.since
+            return
+        if self.history is not None:
+            return
         for path in self.paths():
             try:
                 info = path.stat(follow_symlinks=False)
@@ -178,6 +244,8 @@ class WorkBuddySource:
     def read(self):
         for path in self.paths():
             try:
+                if self.history is not None and path.stem not in self.history:
+                    continue
                 if not path.resolve().is_relative_to(self.root) or not stat.S_ISREG(
                     path.lstat().st_mode
                 ):
@@ -186,7 +254,14 @@ class WorkBuddySource:
                     os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
                 ) as f:
                     info = os.fstat(f.fileno())
-                    inode, pos, skipping = self.offsets.get(path, (info.st_ino, 0, False))
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+                        continue
+                    if self.since is not None and info.st_mtime_ns // 1000000 < self.since:
+                        continue
+                    initial = self.baseline.get(hashlib.sha256(os.fsencode(path)).hexdigest())
+                    inode, pos, skipping = self.offsets.get(
+                        path, initial or (info.st_ino, 0, False)
+                    )
                     if inode != info.st_ino or pos > info.st_size:
                         pos, skipping = 0, False
                     f.seek(pos)
@@ -194,7 +269,11 @@ class WorkBuddySource:
                         raw = f.readline(MAX_LINE + 1)
                         if not raw:
                             break
-                        if not raw.endswith(b"\n") and len(raw) <= MAX_LINE:
+                        if (
+                            self.history is None
+                            and not raw.endswith(b"\n")
+                            and len(raw) <= MAX_LINE
+                        ):
                             break  # unfinished line, read again after the writer appends
                         skip = skipping or len(raw) > MAX_LINE
                         skipping = not raw.endswith(b"\n")

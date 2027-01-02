@@ -12,7 +12,7 @@
     "storage:down": "node scripts/local.mjs down",
     "storage:migrate": "tsx scripts/storage.ts migrate",
     "storage:backup": "tsx scripts/backup.ts",
-    "test:isolated": "node scripts/test-storage.mjs unit browser",
+    "test:isolated": "node scripts/test-storage.mjs unit scheduler browser",
     "storage:verify": "tsx scripts/storage.ts verify",
     "sdk:build": "npm --prefix sdk/typescript run build",
     "test:browser": "npm run sdk:build && tsx tests/browser-runner.ts"

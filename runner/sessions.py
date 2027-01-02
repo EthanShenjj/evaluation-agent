@@ -31,6 +31,8 @@ class Record:
     truncated: bool = False
     expected: int = 0
     ok: bool | None = None
+    commands: tuple = ()
+    evidence: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -47,11 +49,13 @@ class Task:
 class SessionLinker:
     """The source supplies normalized records. Receipts may arrive before or after JSONL."""
 
-    def __init__(self, journal, scope, workspace, verify=None):
+    def __init__(self, journal, scope, workspace, verify=None, *, replay=False):
         self.journal = journal
         self.scope = scope
         self.workspace = str(workspace)
         self.verify = verify
+        self.replay = replay
+        self.saved = 0
         self.parents = OrderedDict()
         self.calls = OrderedDict()
         self.orphans = OrderedDict()
@@ -74,15 +78,21 @@ class SessionLinker:
             at=at,
             source="session",
             turnId=origin or t.turn,
-            **data
+            **data,
         )
         self.save(t, event)
 
     def save(self, t, event):
         spec = {k: self.scope[k] for k in ("host", "environment", "version")}
         spec.update(id="session-" + t.key, session=t.session, cohort="会话评测")
+        if self.scope.get("sessionEpoch"):
+            spec["sessionEpoch"] = self.scope["sessionEpoch"]
         t.last = max(t.last, event["at"])
-        return self.journal.record(spec, event, observation=True)
+        if self.replay and self.journal.known(spec["id"], event["eventId"]):
+            return False
+        saved = self.journal.record(spec, event, observation=True)
+        self.saved += int(saved)
+        return saved
 
     def end(self, t, ident, at, complete, cancelled=False):
         self.emit(
@@ -155,6 +165,8 @@ class SessionLinker:
                 return
             t, turn = task, origin
             t.pending.discard(r.call)
+            if "facts" in r.evidence and "query" not in call.evidence:
+                r.evidence.pop("facts")
             self.emit(
                 t,
                 call.kind,
@@ -164,7 +176,12 @@ class SessionLinker:
                 phase="result",
                 origin=turn,
                 name=call.name,
-                **({"ok": r.ok} if r.ok is not None else {})
+                **(
+                    {"output": r.evidence}
+                    if r.evidence and call.kind == "shell" and call.expected
+                    else {}
+                ),
+                **({"ok": r.ok} if r.ok is not None else {}),
             )
         elif not t:
             return
@@ -220,6 +237,8 @@ class SessionLinker:
                 origin=turn,
                 name=r.name,
                 expected=r.expected,
+                **({"commands": list(r.commands)} if r.commands else {}),
+                **({"query": r.evidence["query"]} if "query" in r.evidence else {}),
             )
             for receipt in self.orphans.pop(pair, []):
                 self.attach(pair, receipt)

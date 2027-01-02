@@ -35,6 +35,7 @@ try {
   run("./node_modules/.bin/tsx", ["scripts/storage.ts", "start"]);
   run("./node_modules/.bin/tsx", ["scripts/storage.ts", "verify"]);
   if (!modes.length || modes.includes("unit")) run("npm", ["test"]);
+  if (modes.includes("scheduler")) run("./node_modules/.bin/tsx", ["tests/scheduler.ts"]);
   if (modes.includes("browser"))
     run("npm", ["run", "test:browser", "--", ...modes.filter((t) => t.startsWith("--"))]);
 } finally {

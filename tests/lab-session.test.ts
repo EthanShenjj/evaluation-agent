@@ -163,3 +163,38 @@ test("Natural language extraction is a suggestion only", () => {
   assert.deepEqual(suggestFlowChecks("查询项目"), {});
   assert.deepEqual(suggestFlowChecks("画布等待1小时再等待2小时"), {});
 });
+
+test("host-only checks evaluate execution without inventing receipts or a business pass", () => {
+  const reply: LabEvent = {
+    eventId: "a",
+    kind: "reply",
+    text: "done",
+    turnId: "turn",
+    at: 8,
+    final: true,
+  };
+  const end: LabEvent = { eventId: "end", kind: "end", at: 9, turnId: "turn", complete: true };
+  const gradeHost = (ok: boolean) =>
+    sessionScore(
+      spec,
+      [
+        start[0],
+        { ...start[3], commands: ["ae-cli engage-task task get"] },
+        { ...finish[0], output: { shellExitCode: 0, reportedOk: ok } },
+        reply,
+        end,
+      ],
+      "host",
+      null,
+    );
+  const accepted = gradeHost(true);
+  assert.equal(accepted.session?.execution, "pass");
+  assert.equal(accepted.process, 100);
+  assert.equal(accepted.session?.linked, 0);
+  assert.equal(accepted.session?.unlinked, 1);
+  assert.equal(accepted.verdict, "pending");
+  const failed = gradeHost(false);
+  assert.equal(failed.session?.execution, "fail");
+  assert.equal(failed.process, 0);
+  assert.equal(sessionScore(spec, [start[0], reply, end], "text", null).session?.execution, "pass");
+});

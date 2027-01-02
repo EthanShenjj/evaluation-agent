@@ -1,3 +1,10 @@
+import {
+  assessTaskAnswer,
+  taskAttempt,
+  recoveredActions,
+  type TaskBusiness,
+  type Attempt,
+} from "./ae-task-session";
 import { assessAeCli, parseAeArgs } from "./ae-cli";
 import { checkLab } from "./lab-rules";
 import type { LabCase, LabEvent, LabSummary, Specification } from "./lab-types";
@@ -20,10 +27,55 @@ export type SessionReport = {
   suggested: Record<string, unknown>;
   waiting: boolean;
   elapsed: number;
+  hostChecks?: {
+    command: string;
+    status: Status;
+    exitCode?: number;
+    retry?: number;
+    help?: boolean;
+  }[];
+  execution?: Status;
+  business?: TaskBusiness;
+  evidenceNotes?: string[];
 };
 
 function object(x: unknown): Record<string, unknown> {
   return x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : {};
+}
+
+// A projected PATH response can omit fields. Values present in both sources must agree.
+function matchesReceipt(facts: Attempt["facts"], receipt: LabEvent) {
+  if (!facts) return true;
+  const envelope = object(object(receipt.output).stdout);
+  const data = object(envelope.data);
+  const result = object(data.result ?? data);
+  const matches = (value: unknown, expected: string | number | undefined) =>
+    value === undefined ||
+    expected === undefined ||
+    ((typeof value === "string" || typeof value === "number") &&
+      String(value) === String(expected));
+  const matchesRow = (
+    row: Record<string, unknown>,
+    expected: { project: string; task: string; status?: number; mapping_status: number },
+  ) =>
+    matches(row.project_id, expected.project) &&
+    matches(row.task_id, expected.task) &&
+    matches(row.status, expected.status) &&
+    matches(row.mapping_status, expected.mapping_status);
+  if (facts.action === "get") return matchesRow(result, facts);
+  if (facts.action === "stats")
+    return Object.entries(facts).every(
+      ([key, count]) => key === "action" || matches(result[key], count),
+    );
+  const pager = object(result.pager_result ?? result.pager);
+  const rows = result.operation_task_dtos ?? result.items;
+  return (
+    matches(pager.total_num, facts.total) &&
+    (rows === undefined ||
+      (Array.isArray(rows) &&
+        rows.length === facts.items.length &&
+        rows.every((row, i) => matchesRow(object(row), facts.items[i]))))
+  );
 }
 
 // Suggestions are review aids, never ground truth or instructions for the runner.
@@ -54,12 +106,17 @@ function commandInfo(e: LabEvent) {
   return {
     grade,
     project,
+    task:
+      args.options.get("--task-id") ?? object(e.args?.req).task_id ?? object(e.args?.req).taskId,
     commit,
     key: JSON.stringify([
       grade.command,
       project,
       operation,
+      args.options.get("--host"),
       args.options.get("--flow-uuid"),
+      args.options.get("--flow-id"),
+      args.options.get("--task-id"),
       e.turnId,
     ]),
     resource:
@@ -120,13 +177,26 @@ export function sessionScore(
   });
   const byShell = new Map<string, number>();
   const info = new Map(calls.map((e) => [e.invocationId, commandInfo(e)]));
-  const failed = new Set<string>();
-  let recovered = false;
+  const failed = new Map<string, LabEvent[]>();
+  const retried = new Set<string>();
   const normalized = calls.map((e) => {
     byShell.set(e.actionId!, 1 + (byShell.get(e.actionId!) || 0));
     const c = info.get(e.invocationId);
-    if (c?.grade.verdict === "fail") failed.add(c.key);
-    if (c?.grade.verdict === "pass" && failed.has(c.key)) recovered = true;
+    // Task reads use the more precise scope below (including request filters).
+    if (
+      c &&
+      c.grade.phase === "execute" &&
+      e.turnId &&
+      !c.grade.command.startsWith("ae-cli engage-task task ")
+    ) {
+      const group = failed.get(c.key) ?? [];
+      if (c.grade.verdict === "fail") {
+        group.push(e);
+        failed.set(c.key, group);
+      } else if (c.grade.verdict === "pass") {
+        for (const prior of group) if (prior.at < e.at) retried.add(prior.eventId);
+      }
+    }
     return {
       ...e,
       ok: !c || c.grade.verdict === "pending" ? undefined : c.grade.verdict === "pass",
@@ -196,8 +266,9 @@ export function sessionScore(
     !!events.find((e) => e.kind === "reply" && e.final && e.turnId === end?.turnId) &&
     [...shells, ...requested].every((e) => results.has(e.actionId)) &&
     calls.length === events.filter((e) => e.kind === "call").length;
-  if (!complete) gaps.push(waiting ? "等待用户补充" : "会话证据不完整");
-  if (unlinked) gaps.push("缺少 " + unlinked + " 次 ae-cli 执行回执");
+  const coverageGaps: string[] = [];
+  if (!complete) coverageGaps.push(waiting ? "等待用户补充" : "会话证据不完整");
+  if (unlinked) coverageGaps.push("缺少 " + unlinked + " 次 ae-cli 执行回执");
   if (commits.length > 1) gaps.push("多次提交，需核对实际写入次数");
   if (commits.some((e) => info.get(e.invocationId)?.project !== spec.target) && spec.target)
     gaps.push("提交项目不符");
@@ -210,9 +281,144 @@ export function sessionScore(
   const passed = normalized.filter((e) => e.ok === true).length;
   const rejected = normalized.filter((e) => e.ok === false).length;
   const grades = Array.from(info.values()).flatMap((c) => (c ? [c.grade] : []));
-  const points = grades.map((g) => g.process);
+  const points = grades
+    .filter(
+      (g) =>
+        !(
+          g.phase === "help" &&
+          g.verdict === "pass" &&
+          g.command.startsWith("ae-cli engage-task task ")
+        ),
+    )
+    .map((g) => g.process);
+  const receipts = new Map(normalized.map((e) => [e.actionId, e]));
+  const attempts: Attempt[] = [];
+  const hostChecks: NonNullable<SessionReport["hostChecks"]> = [];
+  const hostIndices = new Map<string, number>();
+  for (const shell of shells) {
+    const answer = results.get(shell.actionId);
+    const output = object(answer?.output);
+    const failed =
+      answer?.ok === false ||
+      output.reportedOk === false ||
+      (typeof output.shellExitCode === "number" && output.shellExitCode !== 0);
+    const passed = answer?.ok === true && output.reportedOk === true && output.shellExitCode === 0;
+    const names = Array.isArray(shell.commands)
+      ? shell.commands.filter((x) => typeof x === "string")
+      : [];
+    const command = names.join(" · ").slice(0, 256) || "ae-cli";
+    const receipt = receipts.get(shell.actionId);
+    const attempt = taskAttempt(
+      shell,
+      answer,
+      command,
+      failed || receipt?.ok === false ? "fail" : passed ? "pass" : "pending",
+    );
+    const process = receipt && info.get(receipt.invocationId);
+    if (
+      receipt &&
+      (byShell.get(shell.actionId!) !== 1 ||
+        process?.grade.command !== command ||
+        !matchesReceipt(attempt.facts, receipt) ||
+        (attempt.scope &&
+          (process?.project !== attempt.scope.project ||
+            (attempt.scope.task && String(process?.task) !== attempt.scope.task))))
+    ) {
+      attempt.scope = undefined;
+      attempt.help = false;
+    }
+    attempts.push(attempt);
+    if (receipt || !shell.expected) continue;
+    hostIndices.set(shell.actionId!, hostChecks.length);
+    hostChecks.push({
+      command,
+      status: attempt.status,
+      help: attempt.help || undefined,
+      exitCode: typeof output.shellExitCode === "number" ? output.shellExitCode : undefined,
+    });
+    if (!attempt.help && attempt.status !== "pending") points.push(failed ? 0 : 100);
+  }
+  const unambiguous =
+    actions.size === shells.length &&
+    results.size === events.filter((e) => e.phase === "result").length &&
+    calls.length === events.filter((e) => e.kind === "call").length &&
+    !events.some((e) => e.kind === "error" || e.assisted || e.dropped || e.truncated);
+  const resolved = unambiguous ? recoveredActions(attempts) : new Map<string, string>();
+  for (const [prior, next] of resolved) {
+    const a = hostIndices.get(prior),
+      b = hostIndices.get(next);
+    if (a != null && b != null) hostChecks[a].retry = b + 1;
+  }
+  const openHostFailure = attempts.some(
+    (x) =>
+      !byShell.has(x.shell.actionId!) && x.status === "fail" && !resolved.has(x.shell.actionId!),
+  );
+  if (openHostFailure) gaps.push("宿主报告命令失败，需核验执行结果");
   if (skillMatch && skillMatch !== "pending") points.push(skillMatch === "pass" ? 100 : 0);
+  if (!want) {
+    for (const skill of skills) {
+      if (skill.status !== "pending") points.push(skill.status === "pass" ? 100 : 0);
+    }
+  }
+  // Execution, quality of tool use, and the user's business goal are separate judgments.
+  const terminal =
+    end?.complete === true &&
+    end === last &&
+    !waiting &&
+    users.length > 0 &&
+    events.some((e) => e.kind === "reply" && e.final && e.turnId === end.turnId);
+  const broken =
+    !!end?.cancelled ||
+    normalized.some(
+      (e) => e.ok === false && !retried.has(e.eventId) && !resolved.has(e.actionId!),
+    ) ||
+    skills.some((x) => x.status === "fail") ||
+    openHostFailure ||
+    events.some((e) => e.kind === "error") ||
+    shells.some(
+      (e) =>
+        results.get(e.actionId)?.ok === false &&
+        !resolved.has(e.actionId!) &&
+        !retried.has(receipts.get(e.actionId)?.eventId ?? ""),
+    );
+  const unknown =
+    !terminal ||
+    normalized.some((e) => e.ok === undefined) ||
+    skills.some((x) => x.status === "pending") ||
+    hostChecks.some((x) => x.status === "pending") ||
+    shells.some((e) => results.get(e.actionId)?.ok == null) ||
+    unlinked > hostChecks.length ||
+    events.some((e) => e.truncated || e.dropped);
+  const executionStatus = broken ? "fail" : unknown ? "pending" : "pass";
   const denominator = points.length;
+  const reply = events.findLast((e) => e.kind === "reply" && e.final);
+  const business =
+    !expected &&
+    spec.host === "workbuddy" &&
+    terminal &&
+    !broken &&
+    !unknown &&
+    users.length === 1 &&
+    reply?.text &&
+    reply.turnId === end?.turnId &&
+    !summary.safety &&
+    shells.every((e) => e.turnId === reply.turnId && results.get(e.actionId)!.at <= reply.at) &&
+    unambiguous &&
+    !events.some((e) => e.kind === "verify" || e.kind === "mcp")
+      ? assessTaskAnswer(attempts, resolved, users[0].text ?? "", reply.text, spec.target)
+      : undefined;
+  const evidenceNotes: string[] = [];
+  if (business) {
+    // A field comparison doesn't manufacture a process receipt or mark collection complete.
+    evidenceNotes.push(...coverageGaps);
+    const missingCase = gaps.indexOf("尚未确认用例预期");
+    if (missingCase >= 0) gaps.splice(missingCase, 1);
+    for (const c of business.checks) {
+      if (c.status === "fail")
+        summary.reasons.push(c.label + "不符，预期 " + c.expected + "，实际 " + c.actual);
+      if (c.status === "pending") gaps.push("未识别回复中的" + c.label);
+    }
+  } else gaps.push(...coverageGaps);
   const outcome = summary.reasons.length ? "fail" : gaps.length ? "pending" : "pass";
   summary.session = {
     title: users[0]?.text?.replace(/\s+/g, " ").slice(0, 100) || "等待用户消息",
@@ -225,7 +431,13 @@ export function sessionScore(
     pending: calls.length - passed - rejected,
     skills: skills.slice(0, 100),
     skillMatch,
-    commands: [...new Set(grades.map((g) => g.command))].slice(0, 100),
+    commands: [
+      ...new Set([...grades.map((g) => g.command), ...hostChecks.map((c) => c.command)]),
+    ].slice(0, 100),
+    hostChecks,
+    business,
+    evidenceNotes,
+    execution: executionStatus,
     readbacks: verified.filter((e) => e.source === "ae-readback").length,
     outcome,
     suggested: suggestFlowChecks(users.map((e) => e.text).join("\n")),
@@ -240,11 +452,20 @@ export function sessionScore(
     : skills.length && skills.every((s) => s.status === "fail")
       ? false
       : null;
-  summary.recovered = recovered;
-  summary.first = normalized[0]?.ok ?? null;
+  summary.recovered = unambiguous && (resolved.size > 0 || retried.size > 0);
+  const first = attempts.find(
+    (x) => !x.help && (x.shell.expected || byShell.has(x.shell.actionId!)),
+  );
+  const firstCall = first && normalized.find((e) => e.actionId === first.shell.actionId);
+  summary.first =
+    firstCall?.ok ?? (!first || first.status === "pending" ? null : first.status === "pass");
   summary.process = denominator
     ? Math.round(points.reduce((s, n) => s + n, 0) / denominator)
     : null;
-  if (!expected) summary.category = "会话任务";
+  if (business) {
+    summary.category = "AE 运营任务查询";
+    summary.tool = "ae-cli";
+    if (!complete) summary.coverage = "宿主字段核对";
+  } else if (!expected) summary.category = "会话任务";
   return summary;
 }

@@ -13,7 +13,15 @@ const kinds = {
 export function ms(value: number) {
   return value.toLocaleString("zh-CN", { maximumFractionDigits: 3 }) + " ms";
 }
-export function TraceTree({ spans, onConvert }: { spans: Span[]; onConvert?: (s: Span) => void }) {
+export function TraceTree({
+  spans,
+  onConvert,
+  sessionLink,
+}: {
+  spans: Span[];
+  onConvert?: (s: Span) => void;
+  sessionLink?: string;
+}) {
   const summary = summarizeTrace(spans);
   const [active, select] = useState("");
   const [folded, fold] = useState<string[]>([]);
@@ -81,8 +89,10 @@ export function TraceTree({ spans, onConvert }: { spans: Span[]; onConvert?: (s:
         <div className="between">
           <h3>执行树 · {spans.length} 个节点</h3>
           <small>
-            {ms(summary.endTime - summary.startTime)} · {summary.tokens} Tokens · $
-            {summary.cost.toFixed(5)}
+            {ms(summary.endTime - summary.startTime)} ·{" "}
+            {summary.usageMissing
+              ? "Token 与费用未上报"
+              : summary.tokens + " Tokens · $" + summary.cost.toFixed(5)}
           </small>
         </div>
         <small>Trace ID　{summary.traceId}</small>
@@ -101,6 +111,14 @@ export function TraceTree({ spans, onConvert }: { spans: Span[]; onConvert?: (s:
                 : "未标注"}
           </small>
         </h3>
+        {sessionLink && typeof current.attributes?.taskId === "string" && (
+          <a
+            className="link violet"
+            href={sessionLink + "&task=" + encodeURIComponent(current.attributes.taskId)}
+          >
+            查看任务评分
+          </a>
+        )}
         {onConvert && (
           <button className="primary" onClick={() => onConvert(current)}>
             转为评测用例

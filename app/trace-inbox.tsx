@@ -6,7 +6,7 @@ import { CaseEditor } from "./case-editor";
 import { TraceTree, ms } from "./trace-tree";
 import { Empty, Modal, SearchBox, Select, download, stamp } from "./shared";
 
-type Detail = { summary: TraceSummary; spans: Span[] };
+type Detail = { summary: TraceSummary; spans: Span[]; session?: string };
 type Feed = { items: TraceSummary[]; more: boolean };
 async function get<T>(
   space: string,
@@ -22,10 +22,12 @@ async function get<T>(
   return data;
 }
 export function TraceInbox({
+  initialTrace,
   space,
   work,
   submit,
 }: {
+  initialTrace?: string;
   space: string;
   work: Workspace;
   submit: (body: unknown) => Promise<void>;
@@ -46,6 +48,18 @@ export function TraceInbox({
   const [editing, edit] = useState(false),
     [busy, setBusy] = useState(false);
   const [notice, notify] = useState("");
+  useEffect(() => {
+    if (!initialTrace) return;
+    const controller = new AbortController();
+    get<Detail>(space, { id: initialTrace }, controller.signal)
+      .then((d) => {
+        if (!controller.signal.aborted) inspect(d);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(e.message);
+      });
+    return () => controller.abort();
+  }, [space, initialTrace]);
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => {
@@ -213,11 +227,13 @@ export function TraceInbox({
                     {s.agent ?? "—"} {s.version}
                   </td>
                   <td>{environmentLabel(s.environment)}</td>
-                  <td className={s.failed ? "bad" : "good"}>{s.failed ? "异常" : "无异常"}</td>
+                  <td className={s.failed ? "bad" : s.pending ? "" : "good"}>
+                    {s.failed ? "异常" : s.pending ? "待核验" : "无异常"}
+                  </td>
                   <td>{s.count}</td>
                   <td>{ms(s.endTime - s.startTime)}</td>
-                  <td>{s.tokens}</td>
-                  <td>${s.cost.toFixed(5)}</td>
+                  <td>{s.usageMissing ? "—" : s.tokens}</td>
+                  <td>{s.usageMissing ? "—" : "$" + s.cost.toFixed(5)}</td>
                   <td>{stamp(s.startTime)}</td>
                 </tr>
               ))}
@@ -248,7 +264,24 @@ export function TraceInbox({
       </div>
       {detail && !selected && (
         <Modal title="轨迹详情" large close={() => inspect(undefined)}>
-          <TraceTree spans={detail.spans} onConvert={convert} />
+          {detail.session && (
+            <div className="between">
+              <a className="link violet" href={`?space=${space}&session=${detail.session}`}>
+                查看会话评测
+              </a>
+              <button disabled={busy} onClick={() => open(detail.summary.traceId)}>
+                刷新轨迹
+              </button>
+            </div>
+          )}
+          {!!detail.spans[0]?.attributes?.omitted && detail.session && (
+            <p className="notice">长会话已精简部分节点，请在会话评测中查阅完整事件。</p>
+          )}
+          <TraceTree
+            spans={detail.spans}
+            onConvert={convert}
+            sessionLink={detail.session ? `?space=${space}&session=${detail.session}` : undefined}
+          />
           <button onClick={() => download({ spans: detail.spans }, detail.summary.traceId)}>
             导出轨迹
           </button>

@@ -83,6 +83,8 @@ def redact_receipt(event, private):
             prefix, sep, value = raw.partition("=")
             inline = prefix.startswith("-") and sep
             option = prefix if inline else (argv[i - 1] if i else "")
+            if option == "--jq":
+                continue
             parsed = parse_data(value if inline else raw)
             if not isinstance(parsed, str):
                 if option == "--req":
@@ -140,6 +142,7 @@ def shim(folder, workspace, original, url, session, proof, limit):
                 if valid_id(os.getenv(name))
             }
             event["context"]["signature"] = signature(proof, cmd[1:])
+            event["context"]["epoch"] = grant.get("epoch")
         request(url, "/receipt", event, token=proof, timeout=2)
     except Exception:
         # Never retry a command or write diagnostics to its output streams.
@@ -155,6 +158,7 @@ class Collector:
         self.sessions = sessions and not probe
         self.project = project
         self.projects = projects
+        self.epoch = None
         self.source = None
         self.linker = None
         self.proof = ""
@@ -186,6 +190,7 @@ class Collector:
             return {
                 "allowed": active,
                 "sessions": sessions,
+                "epoch": (grant.get("session_epoch") or "legacy") if sessions else None,
                 "verify": bool(
                     sessions and self.project and self.project == grant.get("ae_project")
                 ),
@@ -196,30 +201,40 @@ class Collector:
     def watch(self):
         if not self.sessions:
             return
-        if not self.allow(None)["sessions"]:
-            # Do not read old bytes after a scope change or connectivity gap.
+        grant = self.allow(None)
+        if not grant["sessions"] or self.epoch != grant.get("epoch"):
+            # Capture may be disabled and re-enabled between polls.
+            self.epoch = grant.get("epoch")
             self.source = None
             self.linker = None
             self.verifications.clear()
-            while not self.inbox.empty():
-                self.inbox.get_nowait()
-            return
+            if not grant["sessions"]:
+                while not self.inbox.empty():
+                    self.inbox.get_nowait()
+                return
         if not self.source:
             self.source = WorkBuddySource(self.workspace, self.projects, self.proof)
             self.linker = SessionLinker(
-                self.journal, self.scope, self.workspace, self.schedule_read
+                self.journal,
+                dict(self.scope, sessionEpoch=self.epoch),
+                self.workspace,
+                self.schedule_read,
             )
         for record in self.source.read():
             self.linker.add(record)
         while not self.inbox.empty():
-            self.linker.receipt(*self.inbox.get_nowait())
+            context, event = self.inbox.get_nowait()
+            if context.get("epoch") == self.epoch:
+                self.linker.receipt(context, event)
         self.linker.resolve_messages()
         while self.verifications:
             task, resource, invocation = self.verifications.pop()
-            if not self.allow(None)["verify"]:
+            grant = self.allow(None)
+            if not grant["verify"] or grant.get("epoch") != self.epoch:
                 continue
             event = readback(self.executable, self.project, resource, invocation, clean_env())
-            if self.allow(None)["verify"]:
+            grant = self.allow(None)
+            if grant["verify"] and grant.get("epoch") == self.epoch:
                 self.linker.save(task, event)
 
     def schedule_read(self, task, event):
@@ -243,6 +258,8 @@ class Collector:
         if not grant["allowed"]:
             return {"ok": False}
         context = event.pop("context", {})
+        if context.get("epoch") != grant.get("epoch"):
+            context = {}
         if grant["sessions"]:
             event["hasContext"] = valid_id(context.get("session")) and (
                 valid_id(context.get("call"))
@@ -477,19 +494,38 @@ def main():
     )
     parser.add_argument("--url", default=os.getenv("EVALKIT_URL", "http://127.0.0.1:3176"))
     parser.add_argument("--space", default=os.getenv("EVALKIT_SPACE", "local"))
-    parser.add_argument("--state", type=Path, default=ROOT / ".evalkit" / "runner")
+    parser.add_argument("--state", type=Path)
+    from .workbuddy_service import add_options, manage
+
+    add_options(parser)
     args = parser.parse_args()
+    if args.state is None:
+        args.state = (
+            Path.home() / "Library/Application Support/EvalKit/WorkBuddy"
+            if sys.platform == "darwin" and (args.sessions or args.remove_agent)
+            else ROOT / ".evalkit" / "runner"
+        )
     try:
+        if args.remove_agent:
+            return manage(args, "")
         token = os.environ.pop("EVALKIT_TOKEN", "")
         if not token:
             if not sys.stdin.isatty():
                 raise ValueError("请从终端输入配对令牌，或在启动器环境配置 EVALKIT_TOKEN")
             token = getpass.getpass("EvalKit 项目配对令牌（不回显） ").strip()
+        if (
+            args.watch
+            or args.install_agent
+            or args.list_history
+            or args.import_session
+            or args.import_days is not None
+        ):
+            return manage(args, token)
         return launch(args, token)
     except KeyboardInterrupt:
         print("\n采集已停止。重新正常打开 WorkBuddy 即可恢复原启动环境。")
         return 130
-    except (ValueError, OSError, RemoteError) as exc:
+    except (ValueError, OSError, RemoteError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"启动失败 · {exc}", file=sys.stderr)
     except Exception as exc:
         print("启动失败 · " + type(exc).__name__, file=sys.stderr)

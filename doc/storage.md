@@ -91,10 +91,8 @@ v0.7 复用 v0.6 的数据表与 ek_job_plan 索引，不需要重建历史数�
 
 ```sh
 npm run storage:verify
-npm test
 npm run build
-./node_modules/.bin/tsx tests/scheduler.ts
-npm run test:browser
+npm run test:isolated
 ```
 
-自动归档测试在临时项目中创建 400 天前的模拟实验，启动 49176 端口的生产服务，验证无人访问时仍会自动归档并逐项校验完整报告。
+隔离测试使用临时 PostgreSQL 和 RustFS，依次运行单元测试、自动归档测试和浏览器集成测试。自动归档测试创建 400 天前的模拟实验，启动 49176 端口的生产服务，验证无人访问时仍会自动归档并逐项校验完整报告。

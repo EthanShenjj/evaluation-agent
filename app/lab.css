@@ -144,8 +144,13 @@
     max-width: 100%;
   }
 }
-.lab-path {
+.lab-path,
+.wb-service {
   grid-column: 1 / -1;
+}
+.wb-service pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .lab-path-grid {
   display: grid;

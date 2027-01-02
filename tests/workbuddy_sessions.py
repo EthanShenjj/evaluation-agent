@@ -1,21 +1,23 @@
 """Session capture contracts with synthetic records. No access to personal chat files."""
 
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 import subprocess
+from types import SimpleNamespace
+import plistlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from runner.workbuddy_source import WorkBuddySource, signature, signatures
 from runner.sessions import Record, SessionLinker
-from runner.common import now
+from runner.common import RemoteError, now
 from runner.ae_readback import facts, commit_resource, readback
 from runner.journal import Journal
 from runner.workbuddy import Collector
+from runner.workbuddy_service import install, paths, read_token, watch
 
 
 class Sessions(unittest.TestCase):
@@ -91,6 +93,226 @@ class Sessions(unittest.TestCase):
             str(self.work),
         ):
             self.assertNotIn(field, json.dumps(rows))
+
+    def test_readonly_task_scope_binds_retry_but_rejects_pipelines_and_computed_values(self):
+        from runner.ae_task import query_scope
+
+        cmd = "ae-cli --no-update-check engage-task task get -p 101 --host https://example.org "
+        first = query_scope(cmd + """--req '{"task_id":"789"}'""")
+        corrected = query_scope(
+            cmd + "--task-id 789 --jq '.result|{project_id,task_id,status,mapping_status}'"
+        )
+        self.assertEqual(first, corrected)
+        self.assertEqual(first["task"], "789")
+        self.assertNotIn("example.org", json.dumps(first))
+        for other in [cmd.replace("101", "999"), cmd.replace("example.org", "test.net")]:
+            self.assertNotEqual(first, query_scope(other + "--task-id 789"))
+        for extra in [
+            "",
+            "--help",
+            "--task-id 789 | cat",
+            "--task-id 789 && echo ok",
+            "--task-id 789 --task-id 790",
+            "--task-id 789 --jq '{status:0}'",
+            "--task-id 789 --jq '{status:.result.mapping_status}'",
+            "--task-id 789 --token private-value",
+            "--task-id 789 --dry-run",
+            "--task-id 789 --req @file",
+            "--task-id $ID",
+            "--task-id 789\necho hi",
+        ]:
+            self.assertIsNone(query_scope(cmd + extra))
+        self.assertIsNone(query_scope("ae-cli engage-task task save -p 101 --req '{}'"))
+
+    def test_local_query_fact_allowlist_and_output_bounds(self):
+        from runner.workbuddy_source import shell_evidence
+
+        data = dict(
+            task_id="789",
+            project_id=101,
+            status=0,
+            mapping_status=4,
+            title="private-value",
+            audience=["private-value"],
+            creator="private-value",
+        )
+
+        def capture(cmd, payload, **flags):
+            response = dict(
+                ok=True,
+                data=dict(result=payload),
+                meta=dict(capability_id="engage-task.task." + cmd),
+            )
+            return shell_evidence(
+                {"output": {"text": "Stdout: " + json.dumps(response) + "\nStderr: (empty)"}},
+                {"exitCode": 0, **flags},
+            )
+
+        self.assertEqual(
+            capture("get", data)["facts"],
+            dict(action="get", task="789", project="101", status=0, mapping_status=4),
+        )
+        self.assertNotIn(
+            "private-value",
+            json.dumps(
+                capture("list", dict(pager_result={"total_num": 1}, operation_task_dtos=[data]))
+            ),
+        )
+        for flags in [
+            dict(stdoutBytesTruncated=1),
+            dict(exitCode=1),
+            dict(sandboxDenied=True),
+            dict(interrupted=True),
+        ]:
+            self.assertNotIn("facts", capture("get", data, **flags))
+        self.assertNotIn("facts", capture("get", dict(data, status=False)))
+        self.assertNotIn("facts", capture("save", data))
+        self.assertNotIn(
+            "facts",
+            capture("list", dict(pager_result={"total_num": 51}, operation_task_dtos=[data] * 51)),
+        )
+
+    def test_import_filters_and_host_evidence(self):
+        self.put(content="go")
+        self.put(
+            id="skill",
+            parentId="u",
+            type="function_call",
+            name="Skill",
+            callId="s1",
+            arguments={"skill": "ae-engage"},
+        )
+        self.put(
+            id="sr",
+            parentId="skill",
+            type="function_call_result",
+            name="Skill",
+            callId="s1",
+            status="incomplete",
+            providerData={"toolResult": {"error": "not found"}},
+        )
+        self.put(
+            id="call",
+            parentId="sr",
+            type="function_call",
+            name="Bash",
+            callId="c",
+            arguments={
+                "command": "ae-cli --no-update-check engage-task task get --task-id do-not-record"
+            },
+        )
+        self.put(
+            id="result",
+            parentId="call",
+            type="function_call_result",
+            name="Bash",
+            callId="c",
+            status="completed",
+            providerData={"toolResult": {"rawResponse": {"exitCode": 0}}},
+            output={"text": 'Stdout: {"ok":false,"data":"do-not-record"}\nStderr: (empty)'},
+        )
+        self.put(id="end", parentId="result", role="assistant", content="done", status="completed")
+        self.file.write_bytes(self.file.read_bytes().rstrip())
+        self.assertEqual(
+            list(WorkBuddySource(self.work, self.root / "projects", history={"other"}).read()), []
+        )
+        for run in range(2):
+            link = SessionLinker(self.j, self.link.scope, self.work, replay=True)
+            for rec in WorkBuddySource(self.work, self.root / "projects", history={"s"}).read():
+                link.add(rec)
+            self.assertEqual(link.saved, 0 if run else 7)
+        events = [r["events"][0] for r in self.records()]
+        self.assertFalse(events[2]["ok"])
+        self.assertEqual(events[3]["commands"], ["ae-cli engage-task task get"])
+        self.assertEqual(events[4]["output"], dict(shellExitCode=0, reportedOk=False))
+        self.assertNotIn("do-not-record", json.dumps(events))
+        self.assertFalse(any(e["kind"] == "call" for e in events))
+
+    def test_service_restart_and_new_authorization(self):
+        opt = SimpleNamespace(workspace=self.work, projects=self.root / "projects")
+        self.put(id="before", content="excluded")
+
+        def once(epoch):
+            stop = SimpleNamespace(is_set=lambda: False, wait=lambda _: None)
+            flag = iter([False, True])
+            stop.is_set = lambda: next(flag)
+            grant = dict(
+                observe=True,
+                sessions=True,
+                hosts=["workbuddy"],
+                tools=["ae-cli"],
+                session_epoch=epoch,
+            )
+            with patch.object(self.j, "api", return_value=grant), patch.object(self.j, "flush"):
+                watch(opt, self.j, self.link.scope, stop)
+
+        once("old")
+        self.put(id="new", content="captured")
+        once("old")
+        once("old")
+        self.put(id="paused", content="excluded")
+        once("reauthorized")
+        self.put(id="new2", content="also captured")
+        once("reauthorized")
+        self.assertEqual(
+            [r["events"][0]["text"] for r in self.records()], ["captured", "also captured"]
+        )
+
+    def test_refused_session_requires_fresh_import_and_ignores_late_ack(self):
+        row = Record("s", "u", "", now(), "user", text="hello")
+
+        def read(epoch):
+            link = SessionLinker(
+                self.j, dict(self.link.scope, sessionEpoch=epoch), self.work, replay=True
+            )
+            link.add(row)
+            return link.saved
+
+        self.assertEqual(read("old"), 1)
+        other = Journal(self.root / "state", self.j.url, self.j.space, self.j.token, passive=True)
+
+        def slow_response(**message):
+            self.assertEqual(message["sessionEpoch"], "old")
+            with patch.object(other, "api", side_effect=RemoteError(403)):
+                other.flush()
+            with self.j.db() as db:
+                state = db.execute("SELECT disposition,message FROM queue").fetchone()
+                self.assertEqual(tuple(state), ("denied", None))
+            self.assertEqual(read("new"), 1)
+            return {"ok": True}
+
+        with patch.object(self.j, "api", side_effect=slow_response):
+            self.j.flush(max_batches=1)
+        with patch.object(self.j, "api", return_value={"ok": True}) as send:
+            self.j.flush()
+            send.assert_called_once()
+            self.assertEqual(send.call_args.kwargs["sessionEpoch"], "new")
+        self.assertEqual(read("new"), 0)
+
+    def test_launch_agent_keeps_token_out_of_arguments_and_plist(self):
+        opt = SimpleNamespace(
+            workspace=self.work,
+            state=self.root / "service",
+            app=self.root / "WorkBuddy.app",
+            url=self.j.url,
+            space="local",
+            projects=None,
+            remove_agent=False,
+        )
+        with patch("runner.workbuddy_service.Path.home", return_value=self.root), patch(
+            "runner.workbuddy_service.sys.platform", "darwin"
+        ), patch("runner.workbuddy_service.subprocess.run") as run:
+            run.side_effect = [subprocess.CompletedProcess([], code) for code in (0, 0, 0, 1)]
+            install(opt, self.j.token)
+            _, plist, secret = paths(opt)
+            self.assertTrue(plistlib.loads(plist.read_bytes())["RunAtLoad"])
+            self.assertNotIn(self.j.token, plist.read_text())
+            self.assertNotIn(self.j.token, str(run.call_args))
+            self.assertEqual(read_token(opt), self.j.token)
+            self.assertEqual(secret.stat().st_mode & 0o777, 0o600)
+            opt.remove_agent = True
+            install(opt, "")
+            self.assertFalse(plist.exists() or secret.exists())
 
     def test_cross_session_reverse_order_and_many_commands(self):
         def add(s, id, parent, kind, **extra):
@@ -176,6 +398,28 @@ class Sessions(unittest.TestCase):
         self.assertEqual(users[0]["observationId"], users[1]["observationId"])
         self.assertEqual(len(set(r["observationId"] for r in users)), 3)
         self.assertTrue(users[1]["events"][0]["continuation"])
+
+    def test_path_reauthorization_between_polls_starts_from_new_eof(self):
+        grant = dict(
+            observe=True,
+            sessions=True,
+            tools=["ae-cli"],
+            hosts=["workbuddy"],
+            session_epoch="first",
+        )
+        c = Collector(self.j, "test", sessions=True, projects=self.root / "projects")
+        c.workspace = self.work
+        with patch.object(self.j, "api", return_value=grant):
+            c.watch()
+            # The user switched off capture and re-enabled it between two checks.
+            self.put(content="during-pause")
+            grant["session_epoch"] = "again"
+            c.watch()
+            self.put(id="after", content="allowed")
+            c.watch()
+        records = self.records()
+        self.assertEqual([r["events"][0]["text"] for r in records], ["allowed"])
+        self.assertEqual(records[0]["sessionEpoch"], "again")
 
     def test_permission_gap_not_replayed(self):
         grant = dict(observe=True, sessions=True, tools=["ae-cli"], hosts=["workbuddy"])

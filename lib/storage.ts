@@ -96,10 +96,13 @@ export async function install() {
       summary json NOT NULL, spans json NOT NULL, PRIMARY KEY(space,id)
     );
     CREATE INDEX IF NOT EXISTS ek_traces_recent ON ek_traces(space,updated DESC,id DESC);
-    ALTER TABLE ek_traces ADD COLUMN IF NOT EXISTS archive_key text,
+    ALTER TABLE ek_traces ADD COLUMN IF NOT EXISTS session_key text,
+      ADD COLUMN IF NOT EXISTS archive_key text,
       ADD COLUMN IF NOT EXISTS archive_bytes bigint NOT NULL DEFAULT 0;
     CREATE INDEX IF NOT EXISTS ek_traces_active ON ek_traces(space,updated,id)
       WHERE archive_key IS NULL;
+    CREATE INDEX IF NOT EXISTS ek_traces_session ON ek_traces(space,session_key)
+      WHERE session_key IS NOT NULL;
     CREATE TABLE IF NOT EXISTS ek_assets (
       space text REFERENCES ek_spaces, kind text NOT NULL, id text NOT NULL,
       seq bigserial, value json NOT NULL, PRIMARY KEY(space,kind,id)
