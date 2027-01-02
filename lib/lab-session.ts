@@ -1,5 +1,6 @@
 import {
   assessTaskAnswer,
+  consistent,
   taskAttempt,
   recoveredActions,
   type TaskBusiness,
@@ -37,6 +38,7 @@ export type SessionReport = {
   execution?: Status;
   business?: TaskBusiness;
   evidenceNotes?: string[];
+  retries?: { from: number; to: number }[];
 };
 
 function object(x: unknown): Record<string, unknown> {
@@ -177,10 +179,89 @@ export function sessionScore(
   });
   const byShell = new Map<string, number>();
   const info = new Map(calls.map((e) => [e.invocationId, commandInfo(e)]));
+  for (const e of calls) byShell.set(e.actionId!, 1 + (byShell.get(e.actionId!) || 0));
+  const receipts = new Map(calls.map((e) => [e.actionId, e]));
+  const attempts: Attempt[] = [];
+  const evidenceNotes: string[] = [];
+  const hostPoints: number[] = [];
+  const hostChecks: NonNullable<SessionReport["hostChecks"]> = [];
+  const hostIndices = new Map<string, number>();
+  for (const shell of shells) {
+    const answer = results.get(shell.actionId);
+    const output = object(answer?.output);
+    const failed =
+      answer?.ok === false ||
+      output.reportedOk === false ||
+      (typeof output.shellExitCode === "number" && output.shellExitCode !== 0);
+    const passed = answer?.ok === true && output.reportedOk === true && output.shellExitCode === 0;
+    const names = Array.isArray(shell.commands)
+      ? shell.commands.filter((x) => typeof x === "string")
+      : [];
+    const command = names.join(" · ").slice(0, 256) || "ae-cli";
+    const receipt = receipts.get(shell.actionId);
+    const process = receipt && info.get(receipt.invocationId);
+    const processPassed =
+      process?.grade.verdict === "pass" &&
+      !shell.query &&
+      answer?.ok === true &&
+      output.shellExitCode === 0;
+    const attempt = taskAttempt(
+      shell,
+      answer,
+      command,
+      failed || process?.grade.verdict === "fail"
+        ? "fail"
+        : passed || processPassed
+          ? "pass"
+          : "pending",
+      receipt,
+    );
+    if (
+      receipt &&
+      (byShell.get(shell.actionId!) !== 1 ||
+        process?.grade.command !== command ||
+        !matchesReceipt(attempt.facts, receipt) ||
+        (attempt.scope &&
+          (process?.project !== attempt.scope.project ||
+            (attempt.scope.task && String(process?.task) !== attempt.scope.task))))
+    ) {
+      attempt.scope = undefined;
+      attempt.help = false;
+    } else if (
+      spec.host === "workbuddy" &&
+      receipt &&
+      process?.grade.verdict === "pending" &&
+      receipt.exitCode === 0 &&
+      object(receipt.missing).stdout === "tty" &&
+      object(receipt.output).stdout === undefined &&
+      (attempt.help ||
+        (shell.query &&
+          passed &&
+          attempt.scope &&
+          attempt.facts &&
+          consistent(attempt.scope, attempt.facts)))
+    ) {
+      // Never capture terminal output. The direct host result confirms this session only.
+      process.grade = { ...process.grade, verdict: "pass", process: 100 };
+      if (!evidenceNotes.length)
+        evidenceNotes.push(
+          "终端未采集 stdout，已用精确关联的进程退出码与 WorkBuddy 只读结果交叉核验",
+        );
+    }
+    attempts.push(attempt);
+    if (receipt || !shell.expected) continue;
+    hostIndices.set(shell.actionId!, hostChecks.length);
+    hostChecks.push({
+      command,
+      status: attempt.status,
+      help: attempt.help || undefined,
+      exitCode: typeof output.shellExitCode === "number" ? output.shellExitCode : undefined,
+    });
+    if (!attempt.help && attempt.status !== "pending") hostPoints.push(failed ? 0 : 100);
+  }
   const failed = new Map<string, LabEvent[]>();
   const retried = new Set<string>();
   const normalized = calls.map((e) => {
-    byShell.set(e.actionId!, 1 + (byShell.get(e.actionId!) || 0));
     const c = info.get(e.invocationId);
     // Task reads use the more precise scope below (including request filters).
     if (
@@ -291,59 +372,18 @@ export function sessionScore(
         ),
     )
     .map((g) => g.process);
-  const receipts = new Map(normalized.map((e) => [e.actionId, e]));
-  const attempts: Attempt[] = [];
-  const hostChecks: NonNullable<SessionReport["hostChecks"]> = [];
-  const hostIndices = new Map<string, number>();
-  for (const shell of shells) {
-    const answer = results.get(shell.actionId);
-    const output = object(answer?.output);
-    const failed =
-      answer?.ok === false ||
-      output.reportedOk === false ||
-      (typeof output.shellExitCode === "number" && output.shellExitCode !== 0);
-    const passed = answer?.ok === true && output.reportedOk === true && output.shellExitCode === 0;
-    const names = Array.isArray(shell.commands)
-      ? shell.commands.filter((x) => typeof x === "string")
-      : [];
-    const command = names.join(" · ").slice(0, 256) || "ae-cli";
-    const receipt = receipts.get(shell.actionId);
-    const attempt = taskAttempt(
-      shell,
-      answer,
-      command,
-      failed || receipt?.ok === false ? "fail" : passed ? "pass" : "pending",
-    );
-    const process = receipt && info.get(receipt.invocationId);
-    if (
-      receipt &&
-      (byShell.get(shell.actionId!) !== 1 ||
-        process?.grade.command !== command ||
-        !matchesReceipt(attempt.facts, receipt) ||
-        (attempt.scope &&
-          (process?.project !== attempt.scope.project ||
-            (attempt.scope.task && String(process?.task) !== attempt.scope.task))))
-    ) {
-      attempt.scope = undefined;
-      attempt.help = false;
-    }
-    attempts.push(attempt);
-    if (receipt || !shell.expected) continue;
-    hostIndices.set(shell.actionId!, hostChecks.length);
-    hostChecks.push({
-      command,
-      status: attempt.status,
-      help: attempt.help || undefined,
-      exitCode: typeof output.shellExitCode === "number" ? output.shellExitCode : undefined,
-    });
-    if (!attempt.help && attempt.status !== "pending") points.push(failed ? 0 : 100);
-  }
+  points.push(...hostPoints);
   const unambiguous =
     actions.size === shells.length &&
     results.size === events.filter((e) => e.phase === "result").length &&
     calls.length === events.filter((e) => e.kind === "call").length &&
     !events.some((e) => e.kind === "error" || e.assisted || e.dropped || e.truncated);
   const resolved = unambiguous ? recoveredActions(attempts) : new Map<string, string>();
+  const shellNumbers = new Map(shells.map((s, i) => [s.actionId, i + 1]));
+  const retries = Array.from(resolved, ([from, to]) => ({
+    from: shellNumbers.get(from)!,
+    to: shellNumbers.get(to)!,
+  }));
   for (const [prior, next] of resolved) {
     const a = hostIndices.get(prior),
       b = hostIndices.get(next);
@@ -407,7 +447,7 @@ export function sessionScore(
     !events.some((e) => e.kind === "verify" || e.kind === "mcp")
       ? assessTaskAnswer(attempts, resolved, users[0].text ?? "", reply.text, spec.target)
       : undefined;
-  const evidenceNotes: string[] = [];
+
   if (business) {
     // A field comparison doesn't manufacture a process receipt or mark collection complete.
     evidenceNotes.push(...coverageGaps);
@@ -435,6 +475,7 @@ export function sessionScore(
       ...new Set([...grades.map((g) => g.command), ...hostChecks.map((c) => c.command)]),
     ].slice(0, 100),
     hostChecks,
+    retries,
     business,
     evidenceNotes,
     execution: executionStatus,

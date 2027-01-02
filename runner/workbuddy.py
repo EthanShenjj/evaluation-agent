@@ -96,9 +96,46 @@ def redact_receipt(event, private):
     return sanitize(event, secrets.token_bytes(32), private)
 
 
-def shim(folder, workspace, original, url, session, proof, limit):
+def login_shell(env, directory):
+    """WorkBuddy on macOS rebuilds PATH using $SHELL -l -i -c in a clean environment.
+
+    Put the temporary bin first *after* login profiles run. The exported SHELL
+    points back to the real shell for subsequent tools. No rc file is changed.
+    """
+    shell = env.get("SHELL") or "/bin/zsh"
+    if (
+        not os.path.isabs(shell)
+        or Path(shell).name not in {"zsh", "bash", "sh"}
+        or not os.access(shell, os.X_OK)
+    ):
+        return
+    # Keep this separate from the PATH directory so a normal zsh/bash command
+    # always resolves to the original binary.
+    folder = directory / "login"
+    folder.mkdir(mode=0o700)
+    wrapper = folder / Path(shell).name
+    prepend = shlex.quote(f'export PATH={shlex.quote(str(directory))}:"$PATH"\n')
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        f"export SHELL={shlex.quote(shell)}\n"
+        'if [ "$#" = 4 ] && [ "$1" = -l ] && [ "$2" = -i ] && [ "$3" = -c ]; then\n'
+        f'  set -- -l -i -c {prepend}"$4"\n'
+        'elif [ "$#" = 2 ] && [ "$1" = -lic ]; then\n'
+        f'  set -- -lic {prepend}"$2"\n'
+        "fi\n"
+        'exec "$SHELL" "$@"\n',
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o700)
+    env["SHELL"] = str(wrapper)
+    return str(wrapper), shell
+
+
+def shim(folder, workspace, original, url, session, proof, limit, login=None):
     """Process entry point. There is no project credential in the shim or WorkBuddy."""
     env = clean_env()
+    if login and env.get("SHELL") == login[0]:
+        env["SHELL"] = login[1]
     env["PATH"] = os.pathsep.join(
         p for p in os.get_exec_path(env) if os.path.realpath(p or ".") != folder
     )
@@ -338,6 +375,7 @@ class Collector:
             env = clean_env()
             env[SESSION] = self.session
             env["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", os.defpath)
+            login = login_shell(env, folder)
             thread = threading.Thread(target=self.drain, daemon=True)
             try:
                 with LocalService(routes) as service:
@@ -350,6 +388,7 @@ class Collector:
                         self.session,
                         proof,
                         limit,
+                        login,
                     )
                     entry = folder / "entry.py"
                     entry.write_text(

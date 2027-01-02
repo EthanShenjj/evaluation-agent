@@ -136,9 +136,9 @@ export function taskSpans(traceId: string, t: Task, events: LabEvent[]): Span[] 
         recovered: s.recovered,
         business: s.session?.business,
         evidenceNotes: s.session?.evidenceNotes,
-        retries: s.session?.hostChecks?.flatMap((c, i) =>
-          c.retry ? [{ from: i + 1, to: c.retry }] : [],
-        ),
+        retries:
+          s.session?.retries ??
+          s.session?.hostChecks?.flatMap((c, i) => (c.retry ? [{ from: i + 1, to: c.retry }] : [])),
       }),
     });
   return [task, ...spans];

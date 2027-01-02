@@ -92,9 +92,7 @@ else:
         server = LocalService({("POST", "/api/lab?space=local"): (self.token, request)})
         server.__enter__()
         self.addCleanup(server.__exit__, None, None, None)
-        self.journal = Journal(
-            root / "state", server.url, "local", self.token, passive=True
-        )
+        self.journal = Journal(root / "state", server.url, "local", self.token, passive=True)
         mocked = patch.dict(
             os.environ,
             PATH=str(root) + os.pathsep + os.environ["PATH"],
@@ -122,7 +120,9 @@ else:
         previous = os.environ["PATH"]
         with self.scoped() as (env, path):
             self.assertNotIn("EVALKIT_TOKEN", env)
-            for item in path.parent.iterdir():
+            for item in path.parent.rglob("*"):
+                if item.is_dir():
+                    continue
                 self.assertNotIn(self.token, item.read_text())
             with self.assertRaises(ValueError):
                 resolve_cli(str(path))
@@ -167,6 +167,50 @@ else:
             self.assertEqual(self.invoke(env, "--version").stdout, b"test 6.1.55\n")
         self.assertEqual(len(self.records), 1)
         self.assertEqual(len((self.root / "invoked").read_text().splitlines()), 5)
+
+    def test_login_path_survives_clean_workbuddy_bootstrap(self):
+        import shlex
+        import shutil
+
+        source = "export FROM_PROFILE=yes\nexport PATH=" + shlex.quote(str(self.root)) + ":$PATH\n"
+        for name, startup in (("zsh", ".zshrc"), ("bash", ".bash_profile")):
+            shell = shutil.which(name)
+            if not shell:
+                continue
+            with self.subTest(shell=name), patch.dict(os.environ, SHELL=shell):
+                profile = self.work / startup
+                profile.write_text(source)
+                calls = len(self.records)
+                with self.scoped() as (env, path):
+                    # WorkBuddy reads the interactive login environment without
+                    # passing the launcher's PATH, ZDOTDIR or observation marker.
+                    clean = dict(HOME=str(self.work), SHELL=env["SHELL"], TERM="xterm")
+                    result = subprocess.run(
+                        [env["SHELL"], "-l", "-i", "-c", "echo __ENV_START__ && env"],
+                        env=clean,
+                        cwd=self.work,
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=True,
+                    )
+                    loaded = dict(
+                        line.split("=", 1)
+                        for line in result.stdout.split("__ENV_START__")[-1].splitlines()
+                        if "=" in line
+                    )
+                    self.assertEqual(loaded["SHELL"], shell)
+                    self.assertEqual(loaded["FROM_PROFILE"], "yes")
+                    self.assertEqual(
+                        loaded["PATH"].split(os.pathsep)[:2], [str(path.parent), str(self.root)]
+                    )
+                    result = self.invoke({**env, **loaded}, "--version")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), b"test 6.1.55")
+                    self.assertEqual(len(self.records), calls + 1)
+                self.assertFalse(path.exists())
+                self.assertEqual(profile.read_text(), source)
+                self.assertEqual(os.environ["SHELL"], shell)
 
     def test_revoked_in_flight(self):
         self.revoke = True

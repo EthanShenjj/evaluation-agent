@@ -261,7 +261,7 @@ export function SessionDetail({
             精确关联 <b>{s.linked}</b> 次<small>仅统计标识匹配的回执</small>
           </span>
           <span>
-            命令通过 <b>{s.passed}</b> / {s.linked}
+            会话内命令通过 <b>{s.passed}</b> / {s.linked}
             <small>
               失败 {s.failed} · 待核验 {s.pending}
             </small>
@@ -277,10 +277,7 @@ export function SessionDetail({
       {s?.business && (
         <div className="lab-event stack">
           <h3>业务结果自动核对 · AE 项目 {s.business.project}</h3>
-          <small>
-            按 WorkBuddy
-            记录的只读查询返回值核对最终回复。仅判定列出的字段，不代表另行回查过业务系统。
-          </small>
+          <small>根据本次只读查询的结构化结果核对最终回复。仅核对下列字段，未重新执行命令。</small>
           {s.business.checks.map((check, i) => (
             <div className="row" key={i}>
               <b>{check.label}</b>
@@ -289,9 +286,9 @@ export function SessionDetail({
               <span className={"lab-status " + check.status}>{labels[check.status]}</span>
             </div>
           ))}
-          {!!s.evidenceNotes?.length && <small>采集说明 · {s.evidenceNotes.join(" · ")}</small>}
         </div>
       )}
+      {!!s?.evidenceNotes?.length && <small>采集说明 · {s.evidenceNotes.join(" · ")}</small>}
       {events
         .filter((e) => e.kind === "user" || e.kind === "reply")
         .map((e) => (
@@ -328,6 +325,11 @@ export function SessionDetail({
       </div>
       <div>
         <h3>CLI 执行明细</h3>
+        {s?.retries?.map(({ from, to }) => (
+          <div key={from}>
+            第 {from} 次终端调用失败，第 {to} 次查询同一目标时已纠正。
+          </div>
+        ))}
         {!!s?.hostChecks?.length && (
           <div className="lab-event stack">
             <b>WorkBuddy 终端记录</b>
@@ -337,13 +339,20 @@ export function SessionDetail({
             {s.hostChecks.map((c, i) => (
               <div key={i}>
                 第 {i + 1} 次 · {c.command} · 退出码 {c.exitCode ?? "未知"} · {labels[c.status]}
-                {c.retry && <b> · 第 {c.retry} 次调用已纠正</b>}
+                {c.retry && !s.retries && <b> · 第 {c.retry} 次调用已纠正</b>}
                 {c.help && " · 查看帮助"}
               </div>
             ))}
           </div>
         )}
-        {calls.length === 0 && <small>未取得可精确关联的 CLI 回执</small>}
+        {calls.length === 0 && (
+          <small>{s?.unlinked === 0 ? "未检测到 CLI 调用" : "未取得可精确关联的 CLI 回执"}</small>
+        )}
+        {calls.length > 0 && (
+          <small>
+            下方逐条显示进程回执的独立判定。终端未采集输出时，回执可能待核验，会话评分可结合匹配的只读结果。
+          </small>
+        )}
         {calls.map((e) => {
           const grade = assessAeCli([e]);
           return (

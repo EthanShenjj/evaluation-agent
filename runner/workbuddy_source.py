@@ -42,19 +42,26 @@ def literal_calls(command):
     # Common terminal wrappers merge stderr into stdout. This redirection is
     # stripped only at command boundaries, never inside an argument.
     command = re.sub(r"\s+2>&1(?=\s*(?:$|[;|&]))", "", command)
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+    lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     parts = []
     found = []
     try:
         for token in list(lexer) + [";"]:
-            if not re.fullmatch(r"[;&|()]+", token):
+            if not re.fullmatch(r"[;&|()\n]+", token):
                 parts.append(token)
                 continue
-            while parts and re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*=", parts[0]):
-                parts = parts[1:]
-            if parts and parts[0] == "ae-cli":
-                found.append(parts[1:])
+            # Only a command word is an invocation. In particular "command -v",
+            # "which", arguments, patterns and printed examples are not calls.
+            i = 0
+            while i < len(parts) and (
+                re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*=", parts[i])
+                or parts[i] in ("command", "exec", "env", "/usr/bin/env", "then", "if", "do", "!")
+            ):
+                i += 1
+            if i < len(parts) and re.fullmatch(r"(?:[./][\w./ -]*/)?ae-cli", parts[i]):
+                found.append(parts[i + 1 :])
             parts = []
     except ValueError:
         return ()
@@ -192,8 +199,8 @@ def parse(row, workspace, session, key=""):
                 calls = literal_calls(command)
                 rec.signatures = tuple(signature(key, argv) for argv in calls) if key else ()
                 rec.commands = tuple(command_label(argv) for argv in calls[:32])
-                rec.expected = len(re.findall(r"(?<![\w.-])ae-cli(?=[\s'\";|&)]|$)", command))
-                if rec.expected == 1 and len(calls) == 1 and (scope := query_scope(command)):
+                rec.expected = len(calls)
+                if rec.expected == 1 and (scope := query_scope(command)):
                     rec.evidence["query"] = scope
         elif name == "AskUserQuestion":
             rec.kind = "question"

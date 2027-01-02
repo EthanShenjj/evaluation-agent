@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import plistlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from runner.workbuddy_source import WorkBuddySource, signature, signatures
+from runner.workbuddy_source import WorkBuddySource, signature, signatures, parse
 from runner.sessions import Record, SessionLinker
 from runner.common import RemoteError, now
 from runner.ae_readback import facts, commit_resource, readback
@@ -93,6 +93,35 @@ class Sessions(unittest.TestCase):
             str(self.work),
         ):
             self.assertNotIn(field, json.dumps(rows))
+
+    def test_shell_counts_executable_positions_only(self):
+        for command, expected in [
+            (
+                'case "$(command -v ae-cli)" in */evalkit-wb-*/ae-cli) echo PATH_PROXY=yes ;; *) echo no ;; esac',
+                0,
+            ),
+            ("which ae-cli; type -a ae-cli; command -V ae-cli", 0),
+            ("echo 'ae-cli --version'; printf '%s' ae-cli; # ae-cli", 0),
+            ("test -f /tmp/ae-cli && echo ae-cli", 0),
+            ("echo ae-cli; ae-cli --help | cat", 1),
+            ("command -v ae-cli && command ae-cli --version", 1),
+            ("source ./activate.sh && set -o pipefail && ae-cli get 2>&1 | cat", 1),
+            ("ae-cli --version\nae-cli --help", 2),
+            ("env FOO=1 ae-cli --version && /opt/bin/ae-cli --help", 2),
+        ]:
+            row = dict(
+                sessionId="s",
+                cwd=str(self.work),
+                id="cmd",
+                timestamp=now(),
+                type="function_call",
+                name="Bash",
+                callId="tool",
+                arguments={"command": command},
+            )
+            rec = parse(row, self.work, "s", "key")
+            self.assertEqual(rec.expected, expected, command)
+            self.assertEqual(len(rec.signatures), expected, command)
 
     def test_readonly_task_scope_binds_retry_but_rejects_pipelines_and_computed_values(self):
         from runner.ae_task import query_scope

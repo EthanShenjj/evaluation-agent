@@ -17,14 +17,14 @@ const spec: Specification = {
   arm: 0,
   skill: "",
   model: "",
-  rules: "session-v3",
+  rules: "session-v4",
   initial: "",
   advanced: false,
 };
 const base = { source: "session", turnId: "turn" };
 const prompt = "查询项目 101 的任务 789，列出任务 ID、原始和映射状态的编码与名称";
 const answer = "任务 ID：789\n原始状态：0（草稿）\n映射状态：4（审批中）";
-const scope = { project: "101", endpoint: "a".repeat(24) };
+const scope = { project: "101", endpoint: "e3b0c44298fc1c149afbf4c8" };
 const query = { ...scope, action: "get", task: "789" };
 const facts = { action: "get", task: "789", project: "101", status: 0, mapping_status: 4 };
 function shell(
@@ -393,5 +393,228 @@ test("negated, partial and malformed claims are not positive field matches", () 
       '{"task_id":"789","status":0,"status_name":"草稿","mapping_status":4,"mapping_status_name":"审批中"}',
     ).verdict,
     "pass",
+  );
+});
+
+function piped(at: number, failed = false, task = "789", host = "https://example.org"): LabEvent[] {
+  const [request, response] = shell(at, query, failed ? undefined : facts);
+  delete request.query;
+  response.output = { shellExitCode: failed ? 1 : 0, reportedOk: failed ? undefined : true };
+  const evt: LabEvent = {
+    ...base,
+    eventId: "path" + at,
+    kind: "call",
+    name: "ae-cli",
+    source: "workbuddy-path",
+    link: "session+call",
+    at: at + 0.5,
+    actionId: request.actionId,
+    invocationId: "cli" + at,
+    exitCode: failed ? 1 : 0,
+    args: {
+      argv: [
+        "--no-update-check",
+        "engage-task",
+        "task",
+        "get",
+        "--host",
+        host,
+        "--project-id",
+        "101",
+        ...(failed ? ["--req", "[JSON]"] : ["--task-id", task]),
+        "--jq",
+        ".result|{project_id,task_id,status,mapping_status}",
+      ],
+      ...(failed ? { req: { task_id: task } } : {}),
+    },
+    output: failed
+      ? {}
+      : {
+          stdout: {
+            ok: true,
+            meta: { capability_id: "engage-task.task.get" },
+            data: { project_id: 101, task_id: task, status: 0, mapping_status: 4 },
+          },
+        },
+  };
+  return [request, evt, response];
+}
+
+test("exact process evidence recovers piped reads without trusting pipe text", () => {
+  const sequence = [...piped(2, true), ...piped(9)];
+  const wrapped =
+    prompt +
+    "\nset -o pipefail && ae-cli --no-update-check engage-task task get -p 101 --task-id 789 2>&1 | cat";
+  const g = grade(sequence, answer, wrapped);
+  assert.equal(grade(sequence, answer, wrapped + "\n发布任务").verdict, "pending");
+  assert.deepEqual(
+    [
+      g.verdict,
+      g.session?.execution,
+      g.first,
+      g.recovered,
+      g.process,
+      g.complete,
+      g.session?.linked,
+    ],
+    ["pass", "pass", false, true, 50, true, 2],
+  );
+  const spans = taskSpans("a".repeat(32), { id: "t", spec, summary: g }, transcript(sequence));
+  const result = spans.find((n) => n.attributes?.event === "score")!.output as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(result.retries, [{ from: 1, to: 2 }]);
+  assert.equal(grade(piped(9), answer.replace("审批中", "已结束")).verdict, "fail");
+  for (const bad of [piped(2, true, "788"), piped(2, true, "789", "https://elsewhere.example")]) {
+    const different = grade([...bad, ...piped(9)]);
+    assert.equal(different.recovered, false);
+    assert.equal(different.verdict, "pending");
+  }
+  const [request, receipt, response] = piped(9);
+  for (const unsafe of [
+    { ...receipt, output: { stdout: { ok: true } } },
+    { ...receipt, source: "session" },
+    { ...receipt, missing: { stdout: "oversize" } },
+    {
+      ...receipt,
+      args: { argv: [...(receipt.args!.argv as string[]).slice(0, -1), "{status:0}"] },
+    },
+    { ...receipt, args: { argv: [...(receipt.args!.argv as string[]), "--project-id", "101"] } },
+    {
+      ...receipt,
+      output: {
+        stdout: {
+          ok: true,
+          meta: { capability_id: "engage-task.task.get" },
+          data: { project_id: 101, task_id: "789", status: 0, mapping_status: 3 },
+        },
+      },
+    },
+  ])
+    assert.notEqual(grade([request, unsafe, response]).verdict, "pass");
+  assert.equal(grade([request, response]).verdict, "pending");
+});
+
+test("TTY receipts may use bounded direct shell evidence only for a matching process", () => {
+  const [, receipt] = piped(9);
+  const tty = { ...receipt, output: {}, missing: { stdout: "tty" } };
+  const direct = { ...good[0], query: { ...query, endpoint: "50d7a905e3046b88638362cc" } };
+  const g = grade([direct, tty, good[1]]);
+  assert.equal(g.verdict, "pass");
+  assert.equal(g.process, 100);
+  assert.equal(g.complete, true);
+  for (const row of [
+    { ...tty, exitCode: 1 },
+    { ...tty, missing: { stdout: "disabled" } },
+    { ...tty, missing: { stdout: "oversize" } },
+    { ...tty, args: { argv: ["engage-task", "task", "get", "-p", "101", "--task-id", "788"] } },
+  ]) {
+    assert.notEqual(grade([direct, row, good[1]]).verdict, "pass");
+  }
+  assert.equal(grade([{ ...direct, query: undefined }, tty, good[1]]).verdict, "pending");
+});
+
+test("a TTY failure, help and corrected query keep the process receipts and the retry positions", () => {
+  const rows = [bad, help, good].flatMap(([request, response], i) => {
+    const [, proc] = piped(request.at, i === 0);
+    const argv = proc.args!.argv as string[];
+    return [
+      i === 1 ? request : { ...request, query: { ...query, endpoint: "50d7a905e3046b88638362cc" } },
+      {
+        ...proc,
+        actionId: request.actionId,
+        args: i === 1 ? { argv: [...argv.slice(0, 4), "--help"] } : proc.args,
+        missing: { stdout: "tty", stderr: "tty" },
+        output: {},
+      },
+      response,
+    ];
+  });
+  const g = grade(rows);
+  assert.deepEqual(
+    [
+      g.verdict,
+      g.process,
+      g.recovered,
+      g.first,
+      g.complete,
+      g.session?.linked,
+      g.session?.unlinked,
+    ],
+    ["pass", 50, true, false, true, 3, 0],
+  );
+  assert.deepEqual(g.session?.retries, [{ from: 1, to: 3 }]);
+  assert.equal(g.session?.evidenceNotes?.length, 1);
+  assert.equal(grade(rows.map((e, i) => (i === 6 ? { ...e, query } : e))).verdict, "pending");
+});
+
+test("wrapped stats and list use the actual capability, page and status filter", () => {
+  const proc = (
+    action: string,
+    at: number,
+    req: Record<string, number>,
+    data: unknown,
+    jq: string,
+  ) => {
+    const [request, receipt, result] = piped(at);
+    return [
+      { ...request, commands: ["ae-cli engage-task task " + action] },
+      {
+        ...receipt,
+        args: {
+          argv: ["engage-task", "task", action, "-p", "101", "--req", "[JSON]", "--jq", jq],
+          req,
+        },
+        output: {
+          stdout: { ok: true, meta: { capability_id: "engage-task.task." + action }, data },
+        },
+      },
+      result,
+    ];
+  };
+  const counts = {
+    all_num: 1,
+    draft_num: 0,
+    working_num: 0,
+    pending_num: 0,
+    complete_num: 0,
+    approve_num: 1,
+    deny_num: 0,
+  };
+  const stats = proc("stats", 2, {}, { result: counts }, ".");
+  const list = (mappingStatus: number, pageNum: number) =>
+    proc(
+      "list",
+      9,
+      { mappingStatus, pageSize: 10, pageNum },
+      {
+        pager: { total_num: 1 },
+        items: [{ project_id: 101, task_id: 789, status: 0, mapping_status: 4 }],
+      },
+      "{pager:.result.pager_result,items:[.result.operation_task_dtos[]|{project_id,task_id,status,mapping_status}]}",
+    );
+  const check = (steps: LabEvent[]) =>
+    grade(
+      steps,
+      "总数：1\napprove_num：1\n任务 ID：789\n映射状态名称：审批中",
+      "查询任务总数与列表中的任务 ID 和映射状态名称",
+    ).verdict;
+  assert.equal(check([...stats, ...list(4, 1)]), "pass");
+  assert.equal(check([...stats, ...list(3, 1)]), "pending");
+  assert.equal(check([...stats, ...list(4, 2)]), "pending");
+  assert.equal(
+    check([
+      ...stats.slice(0, 1),
+      {
+        ...stats[1],
+        output: {
+          stdout: { ok: true, meta: { capability_id: "engage-task.task.get" }, data: counts },
+        },
+      },
+      stats[2],
+      ...list(4, 1),
+    ]),
+    "pending",
   );
 });

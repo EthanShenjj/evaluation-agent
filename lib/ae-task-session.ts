@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { LabEvent, LabSummary } from "./lab-types";
 
@@ -45,8 +46,8 @@ const scopeSchema = z
     action: z.enum(["stats", "list", "get"]),
     task: id.optional(),
     mappingStatus: mapping.optional(),
-    pageNum: z.int().positive().optional(),
-    pageSize: z.int().positive().optional(),
+    pageNum: z.int().positive().max(100000).optional(),
+    pageSize: z.int().positive().max(100000).optional(),
   })
   .strict()
   .refine((q) => (q.action === "get") === !!q.task);
@@ -60,14 +61,142 @@ export type Attempt = {
   facts?: Facts;
   help: boolean;
 };
+// A shell pipeline can print unrelated JSON. Only the linked ae-cli process
+// can supply a scope and result when the host could not parse a direct query.
+function fieldProjection(action: Scope["action"], jq: string) {
+  const q = jq.replace(/\s+/g, "");
+  if (["", ".", ".result"].includes(q)) return true;
+  const fields: readonly string[] =
+    action === "stats"
+      ? ["all_num", ...counts]
+      : ["project_id", "task_id", "status", "status_name", "mapping_status", "mapping_status_name"];
+  const selection =
+    action === "list"
+      ? /^\{pager:\.result\.pager_result,items:\[\.result\.operation_task_dtos\[\]\|\{([a-z_,]+)\}\]\}$/.exec(
+          q,
+        )
+      : /^\.result\|\{([a-z_,]+)\}$/.exec(q);
+  if (selection) return selection[1].split(",").every((k) => fields.includes(k));
+  return (
+    action !== "list" &&
+    q.startsWith("{") &&
+    q.endsWith("}") &&
+    q
+      .slice(1, -1)
+      .split(",")
+      .every((pair) => fields.some((k) => pair === k + ":.result." + k))
+  );
+}
+
+function record(x: unknown): Record<string, unknown> {
+  return x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : {};
+}
+
+function processScope(receipt: LabEvent) {
+  const argv = receipt.args?.argv;
+  if (!Array.isArray(argv) || !argv.every((x) => typeof x === "string")) return;
+  const options = new Map<string, string>(),
+    words: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const word = argv[i];
+    if (!word.startsWith("-")) {
+      words.push(word);
+      continue;
+    }
+    if (word === "--no-update-check") continue;
+    const [flag, ...tail] = word.split("=");
+    const name = flag === "-p" ? "--project-id" : flag;
+    const value = tail.length ? tail.join("=") : argv[++i];
+    if (
+      !value ||
+      value.startsWith("-") ||
+      options.has(name) ||
+      !["--host", "--project-id", "--task-id", "--req", "--format", "--jq"].includes(name)
+    )
+      return;
+    options.set(name, value);
+  }
+  const action = words[2];
+  if (
+    words.length !== 3 ||
+    words[0] !== "engage-task" ||
+    words[1] !== "task" ||
+    (action !== "get" && action !== "stats" && action !== "list") ||
+    (options.get("--format") ?? "json") !== "json" ||
+    !fieldProjection(action, options.get("--jq") ?? "")
+  )
+    return;
+  const host = (options.get("--host") ?? "").toLowerCase().replace(/\/+$/, "");
+  if (options.has("--host") && !/^https?:\/\/[a-z0-9.-]+(:\d+)?$/.test(host)) return;
+  const endpoint = createHash("sha256").update(host).digest("hex").slice(0, 24);
+  const scope = { action, project: options.get("--project-id"), endpoint };
+  const raw = receipt.args?.req;
+  if (
+    options.has("--req")
+      ? options.get("--req") !== "[JSON]" || record(raw) !== raw
+      : raw !== undefined
+  )
+    return;
+  const req = record(raw);
+  if (action === "get") {
+    if (Object.keys(req).some((k) => !["task_id", "taskId"].includes(k))) return;
+    const ids = [options.get("--task-id"), req.task_id, req.taskId].filter((v) => v !== undefined);
+    if (ids.length !== 1 || !["number", "string"].includes(typeof ids[0])) return;
+    return scopeSchema.safeParse({ ...scope, task: String(ids[0]) }).data;
+  }
+  if (
+    options.has("--task-id") ||
+    Object.keys(req).some((k) => !["pageNum", "pageSize", "mappingStatus"].includes(k))
+  )
+    return;
+  return scopeSchema.safeParse({ ...scope, ...req }).data;
+}
+
+function processFacts(receipt: LabEvent, scope: Scope) {
+  const envelope = record(record(receipt.output).stdout);
+  if (
+    receipt.exitCode !== 0 ||
+    record(receipt.missing).stdout ||
+    envelope.ok !== true ||
+    envelope.error ||
+    record(envelope.meta).capability_id !== "engage-task.task." + scope.action
+  )
+    return;
+  const raw = record(envelope.data);
+  const data = record("result" in raw ? raw.result : raw);
+  const taskRow = (x: unknown) => {
+    const r = record(x);
+    const identifier = (v: unknown) =>
+      typeof v === "number" || typeof v === "string" ? String(v) : undefined;
+    return {
+      project: identifier(r.project_id),
+      task: identifier(r.task_id),
+      status: r.status,
+      mapping_status: r.mapping_status,
+    };
+  };
+  const action = scope.action;
+  if (action === "get") return factsSchema.safeParse({ action, ...taskRow(data) }).data;
+  if (action === "stats") return factsSchema.safeParse({ ...data, action }).data;
+  const rows = data.operation_task_dtos ?? data.items;
+  if (!Array.isArray(rows) || rows.length > 50) return;
+  return factsSchema.safeParse({
+    action,
+    total: record(data.pager_result ?? data.pager).total_num,
+    items: rows.map(taskRow),
+  }).data;
+}
+
 export function taskAttempt(
   shell: LabEvent,
   result: LabEvent | undefined,
   command: string,
   status: Status,
+  receipt?: LabEvent,
 ): Attempt {
   const base = { shell, result, status, help: false };
   if (
+    (receipt && (receipt.dropped || receipt.truncated || receipt.source !== "workbuddy-path")) ||
     shell.expected !== 1 ||
     shell.truncated ||
     shell.dropped ||
@@ -92,9 +221,18 @@ export function taskAttempt(
     status !== "fail"
   )
     return { ...base, help: true, status: "pass" };
-  const scope = scopeSchema.safeParse(shell.query).data;
+  const direct = scopeSchema.safeParse(shell.query).data;
+  const actual = receipt && processScope(receipt);
+  // Both scopes have been normalized in the same schema order.
+  if (receipt && (!actual || (direct && JSON.stringify(actual) !== JSON.stringify(direct))))
+    return base;
+  if (!direct && shell.query !== undefined) return base;
+  const scope = direct ?? actual;
   if (!scope || command !== "ae-cli engage-task task " + scope.action) return base;
-  const facts = factsSchema.safeParse(output?.facts).data;
+  const facts = direct
+    ? factsSchema.safeParse(output?.facts).data
+    : receipt && processFacts(receipt, scope);
+  if (!direct && status === "fail" && receipt?.exitCode === 0) return base;
   return {
     ...base,
     scope,
@@ -102,7 +240,7 @@ export function taskAttempt(
   };
 }
 
-function consistent(scope: Scope, f: Facts) {
+export function consistent(scope: Scope, f: Facts) {
   if (f.action === "get") return f.task === scope.task && f.project === scope.project;
   if (f.action === "stats") return counts.reduce((n, k) => n + f[k], 0) === f.all_num;
   return (
@@ -198,7 +336,8 @@ export function assessTaskAnswer(
   // A successful read cannot prove a mutation, or answer a different kind of query.
   // Keep the task description, omitting command lines and prohibitions such as “不要删除、修改或发送”.
   const intent = normalize(prompt.replace(/^\s*ae-cli\s+.*$/gm, ""));
-  const request = intent.replace(prohibited, "");
+  // Wrapped commands can contain the read-only CLI switch even after stripping direct lines.
+  const request = intent.replace(/--no-update-check\b/g, "").replace(prohibited, "");
   if (
     mutation.test(request) ||
     !/查询|查看|获取|列出|统计|详情|筛选|数量|总数|状态|task_id|\b(?:get|list|stats|status)\b/i.test(

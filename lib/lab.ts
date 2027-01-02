@@ -45,7 +45,7 @@ const batchSchema = z.object({
 const eventsSchema = z.array(labEvent).min(1).max(1000);
 const taskColumns = "id,batch,slot,spec,state,created,ended,summary,pinned,runner";
 const rules = "business-v1";
-const sessionRules = "session-v3";
+const sessionRules = "session-v4";
 const hash = (v: unknown) => digest(JSON.stringify(v));
 const random = () => randomBytes(32).toString("hex");
 export class AccessDenied extends Error {}
